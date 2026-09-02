@@ -30,6 +30,7 @@ import { ContactSettingsStep } from "@/components/contacts/ContactSettingsStep";
 import { ContactStatsBar } from "@/components/contacts/ContactStatsBar";
 import { ContactPreviewTable } from "@/components/contacts/ContactPreviewTable";
 import { ExportSection } from "@/components/contacts/ExportSection";
+import { MovingBackground } from "@/components/contacts/MovingBackground";
 
 import {
   autoDetectColumns,
@@ -107,11 +108,9 @@ function IndexPage() {
   }, [sheetData, mapping, options]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-foreground flex flex-col relative overflow-hidden cyber-grid">
-      {/* Ambient Neon Glow Orbs in Background */}
-      <div className="absolute top-0 left-1/4 w-[600px] h-[400px] bg-emerald-500/10 rounded-full blur-[140px] pointer-events-none animate-pulse-glow" />
-      <div className="absolute top-1/3 right-1/4 w-[500px] h-[400px] bg-cyan-500/10 rounded-full blur-[140px] pointer-events-none animate-pulse-glow" />
-      <div className="absolute bottom-10 left-1/3 w-[600px] h-[350px] bg-purple-500/10 rounded-full blur-[160px] pointer-events-none" />
+    <div className="min-h-screen bg-slate-950 text-foreground flex flex-col relative overflow-hidden">
+      {/* Living Dynamic Cyber Moving Background */}
+      <MovingBackground />
 
       {/* Top Futuristic Header */}
       <Header onReset={handleReset} hasData={Boolean(sheetData)} />
