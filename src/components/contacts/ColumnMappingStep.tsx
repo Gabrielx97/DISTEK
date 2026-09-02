@@ -12,6 +12,7 @@ import {
   Sparkles,
   CheckCircle2,
   AlertTriangle,
+  Cpu,
 } from "lucide-react";
 import {
   Select,
@@ -39,7 +40,6 @@ export function ColumnMappingStep({
 }: ColumnMappingStepProps) {
   const headers = sheetData.headers;
 
-  // Compute 2 preview values for each header to show user
   const previewMap = useMemo(() => {
     const map: Record<string, string[]> = {};
     for (const h of headers) {
@@ -73,84 +73,97 @@ export function ColumnMappingStep({
     icon: any;
     required: boolean;
     color: string;
+    borderGlow: string;
   }> = [
     {
       key: "name",
       label: "Nome Completo",
-      description: "Nome que aparecerá no contato",
+      description: "Identificador do contato na agenda",
       icon: User,
       required: true,
-      color: "text-blue-500 bg-blue-50 dark:bg-blue-950/40 border-blue-200",
+      color: "text-blue-400 bg-blue-950/60 border-blue-500/40",
+      borderGlow: "border-blue-500/30 hover:border-blue-400/60",
     },
     {
       key: "phone",
       label: "Telefone / WhatsApp Principal",
-      description: "Número de celular ou WhatsApp",
+      description: "Número do WhatsApp com DDI (+55)",
       icon: Phone,
       required: true,
-      color: "text-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200",
+      color: "text-emerald-400 bg-emerald-950/60 border-emerald-500/40",
+      borderGlow: "border-emerald-500/30 hover:border-emerald-400/60",
     },
     {
       key: "secondaryPhone",
       label: "Telefone Secundário / Fixo",
-      description: "Segundo número opcional",
+      description: "Linha comercial ou número secundário",
       icon: PhoneCall,
       required: false,
-      color: "text-teal-500 bg-teal-50 dark:bg-teal-950/40 border-teal-200",
+      color: "text-teal-400 bg-teal-950/60 border-teal-500/40",
+      borderGlow: "border-teal-500/30 hover:border-teal-400/60",
     },
     {
       key: "email",
       label: "E-mail",
-      description: "Endereço de e-mail do contato",
+      description: "Endereço eletrônico do contato",
       icon: Mail,
       required: false,
-      color: "text-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200",
+      color: "text-indigo-400 bg-indigo-950/60 border-indigo-500/40",
+      borderGlow: "border-indigo-500/30 hover:border-indigo-400/60",
     },
     {
       key: "company",
       label: "Empresa / Organização",
-      description: "Nome da empresa",
+      description: "Razão social ou nome da firma",
       icon: Building2,
       required: false,
-      color: "text-amber-500 bg-amber-50 dark:bg-amber-950/40 border-amber-200",
+      color: "text-amber-400 bg-amber-950/60 border-amber-500/40",
+      borderGlow: "border-amber-500/30 hover:border-amber-400/60",
     },
     {
       key: "jobTitle",
       label: "Cargo / Função",
-      description: "Profissão ou cargo ocupado",
+      description: "Posição profissional na empresa",
       icon: Briefcase,
       required: false,
-      color: "text-purple-500 bg-purple-50 dark:bg-purple-950/40 border-purple-200",
+      color: "text-purple-400 bg-purple-950/60 border-purple-500/40",
+      borderGlow: "border-purple-500/30 hover:border-purple-400/60",
     },
     {
       key: "groupOrTag",
       label: "Grupo / Etiqueta",
-      description: "Tag para organizar no celular (Ex: VIP, Clientes)",
+      description: "Marcador para segmentação (Ex: VIP, Clientes)",
       icon: Tag,
       required: false,
-      color: "text-pink-500 bg-pink-50 dark:bg-pink-950/40 border-pink-200",
+      color: "text-pink-400 bg-pink-950/60 border-pink-500/40",
+      borderGlow: "border-pink-500/30 hover:border-pink-400/60",
     },
     {
       key: "notes",
       label: "Observações / Notas",
-      description: "Comentários e anotações extras",
+      description: "Histórico, detalhes ou anotações",
       icon: StickyNote,
       required: false,
-      color: "text-orange-500 bg-orange-50 dark:bg-orange-950/40 border-orange-200",
+      color: "text-orange-400 bg-orange-950/60 border-orange-500/40",
+      borderGlow: "border-orange-500/30 hover:border-orange-400/60",
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Sheet selector (if multiple sheets exist) */}
+      {/* Sheet selector */}
       {sheetData.sheetNames.length > 1 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-border bg-muted/20">
-          <div className="flex items-center gap-2">
-            <Layers className="h-5 w-5 text-emerald-600" />
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl border border-emerald-500/30 bg-slate-950/80 backdrop-blur-xl">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Layers className="h-5 w-5" />
+            </div>
             <div>
-              <div className="text-sm font-semibold">Abas da Planilha</div>
+              <div className="text-sm font-mono font-bold text-foreground">
+                ABAS DISPONÍVEIS NA PLANILHA
+              </div>
               <div className="text-xs text-muted-foreground">
-                Selecione a aba que deseja processar
+                Selecione a aba ativa para processamento
               </div>
             </div>
           </div>
@@ -158,10 +171,10 @@ export function ColumnMappingStep({
             value={sheetData.selectedSheet}
             onValueChange={(val) => onSheetChange && onSheetChange(val)}
           >
-            <SelectTrigger className="w-[220px]">
+            <SelectTrigger className="w-[220px] font-mono text-xs bg-slate-900 border-emerald-500/30">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="bg-slate-950 border-emerald-500/30 font-mono text-xs">
               {sheetData.sheetNames.map((name) => (
                 <SelectItem key={name} value={name}>
                   {name}
@@ -172,27 +185,27 @@ export function ColumnMappingStep({
         </div>
       )}
 
-      {/* Auto-detection badge */}
+      {/* Auto-detection banner */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h3 className="text-base font-bold text-foreground flex items-center gap-2">
-            Mapeamento de Colunas
+          <h3 className="text-base font-bold text-foreground font-mono flex items-center gap-2">
+            MAPEAMENTO DE COLUNAS
             <Badge
               variant="outline"
-              className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 text-xs font-normal"
+              className="bg-emerald-950/60 text-emerald-400 border-emerald-500/40 text-[10px] font-mono tracking-wider uppercase py-0.5 px-2"
             >
-              <Sparkles className="mr-1 h-3 w-3" /> Auto-detectado
+              <Cpu className="mr-1 h-3 w-3 animate-pulse" /> AI AUTO-DETECT
             </Badge>
           </h3>
           <p className="text-xs text-muted-foreground">
-            Confirme quais colunas da sua planilha correspondem a cada dado do contato
+            O algoritmo associou automaticamente as colunas da sua planilha aos atributos do contato.
           </p>
         </div>
 
         {(!isNameMapped || !isPhoneMapped) && (
-          <Badge variant="destructive" className="flex items-center gap-1 text-xs">
+          <Badge variant="destructive" className="flex items-center gap-1 text-xs font-mono">
             <AlertTriangle className="h-3.5 w-3.5" />
-            Selecione ao menos Nome e Telefone
+            CAMPOS OBRIGATÓRIOS: NOME E TELEFONE
           </Badge>
         )}
       </div>
@@ -207,26 +220,26 @@ export function ColumnMappingStep({
           return (
             <div
               key={field.key}
-              className={`p-4 rounded-xl border transition-all ${
+              className={`p-4 rounded-2xl border transition-all duration-300 relative overflow-hidden backdrop-blur-xl ${
                 selectedValue
-                  ? "border-border bg-card shadow-xs"
+                  ? "bg-slate-950/80 border-slate-700/80 hover:border-emerald-500/40 shadow-xs"
                   : field.required
-                  ? "border-amber-300 bg-amber-50/20 dark:border-amber-900"
-                  : "border-border/60 bg-muted/10"
+                  ? "bg-amber-950/10 border-amber-500/30"
+                  : "bg-slate-950/40 border-border/40"
               }`}
             >
               <div className="flex items-start justify-between gap-2 mb-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3">
                   <div
-                    className={`h-8 w-8 rounded-lg flex items-center justify-center border ${field.color}`}
+                    className={`h-9 w-9 rounded-xl flex items-center justify-center border shrink-0 ${field.color}`}
                   >
                     <Icon className="h-4 w-4" />
                   </div>
                   <div>
-                    <Label className="text-sm font-semibold flex items-center gap-1.5">
+                    <Label className="text-sm font-semibold font-mono flex items-center gap-1.5 text-foreground">
                       {field.label}
                       {field.required && (
-                        <span className="text-red-500 font-bold">*</span>
+                        <span className="text-red-400 font-bold">*</span>
                       )}
                     </Label>
                     <p className="text-[11px] text-muted-foreground">
@@ -236,7 +249,9 @@ export function ColumnMappingStep({
                 </div>
 
                 {selectedValue && (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-1" />
+                  <div className="h-5 w-5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  </div>
                 )}
               </div>
 
@@ -246,18 +261,18 @@ export function ColumnMappingStep({
                   value={selectedValue || "__NONE__"}
                   onValueChange={(val) => handleChange(field.key, val)}
                 >
-                  <SelectTrigger className="w-full text-xs">
+                  <SelectTrigger className="w-full text-xs font-mono bg-slate-900/90 border-border/60 hover:border-emerald-500/40">
                     <SelectValue placeholder="Selecione a coluna..." />
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__NONE__" className="text-muted-foreground text-xs italic">
-                      -- Não mapear este campo --
+                  <SelectContent className="bg-slate-950 border-emerald-500/30 font-mono text-xs">
+                    <SelectItem value="__NONE__" className="text-muted-foreground italic">
+                      -- Não mapear este atributo --
                     </SelectItem>
                     {headers.map((h) => (
                       <SelectItem key={h} value={h} className="text-xs">
-                        <span className="font-medium">{h}</span>
+                        <span className="font-semibold text-emerald-300">{h}</span>
                         {previewMap[h]?.[0] && (
-                          <span className="ml-2 text-[10px] text-muted-foreground opacity-75">
+                          <span className="ml-2 text-[10px] text-muted-foreground">
                             (ex: {previewMap[h][0]})
                           </span>
                         )}
@@ -267,16 +282,16 @@ export function ColumnMappingStep({
                 </Select>
               </div>
 
-              {/* Sample preview pills */}
+              {/* Sample preview chips */}
               {samples.length > 0 && (
-                <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10px] text-muted-foreground font-medium">
-                    Exemplos:
+                <div className="mt-3 flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] text-muted-foreground font-mono">
+                    AMOSTRA:
                   </span>
                   {samples.map((s, idx) => (
                     <span
                       key={idx}
-                      className="text-[11px] bg-muted px-2 py-0.5 rounded-md font-mono text-foreground/80 truncate max-w-[180px]"
+                      className="text-[11px] bg-slate-900 border border-emerald-500/20 text-emerald-300/90 px-2 py-0.5 rounded-md font-mono truncate max-w-[200px]"
                       title={s}
                     >
                       {s}

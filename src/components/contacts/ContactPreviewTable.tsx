@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
+  Terminal,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -46,15 +47,12 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
   const [pageSize, setPageSize] = useState(10);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Filtered contacts
   const filteredContacts = useMemo(() => {
     return contacts.filter((c) => {
-      // Filter by category
       if (filterType === "mobile" && c.phoneType !== "mobile") return false;
       if (filterType === "email" && !c.email) return false;
       if (filterType === "notes" && !c.notes) return false;
 
-      // Filter by text search
       if (!search.trim()) return true;
       const q = search.toLowerCase();
       return (
@@ -78,7 +76,7 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
     const digits = phone.replace(/\D/g, "");
     navigator.clipboard.writeText(digits || phone);
     setCopiedId(id);
-    toast.success(`Telefone ${phone} copiado!`);
+    toast.success(`Telefone ${phone} copiado para a área de transferência!`);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
@@ -97,19 +95,19 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
       {/* Top Search & Filter Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-400" />
           <Input
-            placeholder="Pesquisar por nome, telefone, e-mail, empresa..."
+            placeholder="Pesquisar registro por nome, telefone, e-mail, empresa..."
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
             }}
-            className="pl-9 text-xs"
+            className="pl-10 text-xs font-mono bg-slate-950/80 border-emerald-500/20 focus:border-emerald-400 rounded-xl"
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 font-mono">
           <Select
             value={filterType}
             onValueChange={(val: any) => {
@@ -117,22 +115,22 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
               setPage(1);
             }}
           >
-            <SelectTrigger className="w-[170px] text-xs">
-              <Filter className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
+            <SelectTrigger className="w-[180px] text-xs font-mono bg-slate-950/80 border-emerald-500/20 rounded-xl">
+              <Filter className="h-3.5 w-3.5 mr-1.5 text-emerald-400" />
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all" className="text-xs">
+            <SelectContent className="bg-slate-950 border-emerald-500/30 font-mono text-xs">
+              <SelectItem value="all">
                 Todos ({contacts.length})
               </SelectItem>
-              <SelectItem value="mobile" className="text-xs">
-                Celular / WhatsApp
+              <SelectItem value="mobile">
+                WhatsApp / Celular
               </SelectItem>
-              <SelectItem value="email" className="text-xs">
+              <SelectItem value="email">
                 Com E-mail
               </SelectItem>
-              <SelectItem value="notes" className="text-xs">
-                Com Observações
+              <SelectItem value="notes">
+                Com Notas
               </SelectItem>
             </SelectContent>
           </Select>
@@ -144,44 +142,38 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
               setPage(1);
             }}
           >
-            <SelectTrigger className="w-[100px] text-xs">
+            <SelectTrigger className="w-[110px] text-xs font-mono bg-slate-950/80 border-emerald-500/20 rounded-xl">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="10" className="text-xs">
-                10 / pág
-              </SelectItem>
-              <SelectItem value="25" className="text-xs">
-                25 / pág
-              </SelectItem>
-              <SelectItem value="50" className="text-xs">
-                50 / pág
-              </SelectItem>
+            <SelectContent className="bg-slate-950 border-emerald-500/30 font-mono text-xs">
+              <SelectItem value="10">10 / pág</SelectItem>
+              <SelectItem value="25">25 / pág</SelectItem>
+              <SelectItem value="50">50 / pág</SelectItem>
             </SelectContent>
           </Select>
         </div>
       </div>
 
       {/* Table Container */}
-      <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
+      <div className="rounded-2xl border border-emerald-500/20 bg-slate-950/80 overflow-hidden shadow-2xl backdrop-blur-2xl">
         <div className="overflow-x-auto">
           <Table>
-            <TableHeader className="bg-muted/40">
-              <TableRow>
-                <TableHead className="w-12 text-xs">#</TableHead>
-                <TableHead className="text-xs font-semibold">Contato</TableHead>
-                <TableHead className="text-xs font-semibold">Telefone / WhatsApp</TableHead>
-                <TableHead className="text-xs font-semibold">E-mail</TableHead>
-                <TableHead className="text-xs font-semibold">Empresa / Cargo</TableHead>
-                <TableHead className="text-xs font-semibold">Etiqueta</TableHead>
-                <TableHead className="text-xs font-semibold text-right">Ações</TableHead>
+            <TableHeader className="bg-slate-900/90 border-b border-emerald-500/20">
+              <TableRow className="border-b border-emerald-500/20 hover:bg-transparent">
+                <TableHead className="w-12 text-xs font-mono text-emerald-400">#</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground">CONTATO</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground">TELEFONE / WHATSAPP</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground">E-MAIL</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground">EMPRESA / CARGO</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground">ETIQUETA</TableHead>
+                <TableHead className="text-xs font-mono font-bold text-foreground text-right">AÇÕES</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {paginatedContacts.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground text-xs">
-                    Nenhum contato encontrado para o filtro aplicado.
+                  <TableCell colSpan={7} className="h-32 text-center text-muted-foreground text-xs font-mono">
+                    // Nenhum registro encontrado para a busca.
                   </TableCell>
                 </TableRow>
               ) : (
@@ -195,25 +187,28 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
                     .toUpperCase() || "C";
 
                   return (
-                    <TableRow key={c.id} className="hover:bg-muted/30">
-                      {/* # Index */}
-                      <TableCell className="text-xs font-mono text-muted-foreground">
-                        {itemNumber}
+                    <TableRow
+                      key={c.id}
+                      className="border-b border-border/30 hover:bg-slate-900/60 transition-colors"
+                    >
+                      {/* Index */}
+                      <TableCell className="text-xs font-mono text-emerald-400/80">
+                        {itemNumber < 10 ? `0${itemNumber}` : itemNumber}
                       </TableCell>
 
                       {/* Name & Avatar */}
                       <TableCell>
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-8 w-8 rounded-full bg-gradient-to-tr from-emerald-500/20 to-teal-500/30 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0 border border-emerald-500/20">
+                        <div className="flex items-center gap-3">
+                          <div className="h-8 w-8 rounded-xl bg-gradient-to-tr from-emerald-500/20 to-cyan-500/20 text-emerald-300 font-bold text-xs flex items-center justify-center shrink-0 border border-emerald-500/40 shadow-sm">
                             {initials}
                           </div>
                           <div>
-                            <div className="font-semibold text-xs text-foreground">
+                            <div className="font-semibold text-xs text-foreground font-mono">
                               {c.fullName}
                             </div>
                             {c.notes && (
                               <div
-                                className="text-[10px] text-muted-foreground line-clamp-1 max-w-[200px]"
+                                className="text-[10px] text-muted-foreground line-clamp-1 max-w-[220px]"
                                 title={c.notes}
                               >
                                 {c.notes}
@@ -227,26 +222,26 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
                       <TableCell>
                         <div className="space-y-1">
                           <div className="flex items-center gap-1.5 font-mono text-xs font-medium text-foreground">
-                            <span>{c.formattedPhone || "—"}</span>
+                            <span className="text-emerald-300">{c.formattedPhone || "—"}</span>
                             {c.phoneType === "mobile" && (
                               <Badge
                                 variant="secondary"
-                                className="text-[10px] bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border-emerald-200 py-0 px-1"
+                                className="text-[9px] bg-emerald-950/80 text-emerald-400 border border-emerald-500/40 font-mono py-0 px-1.5"
                               >
-                                Celular
+                                WHATSAPP
                               </Badge>
                             )}
                             {c.phoneType === "landline" && (
                               <Badge
                                 variant="outline"
-                                className="text-[10px] text-muted-foreground py-0 px-1"
+                                className="text-[9px] text-muted-foreground font-mono py-0 px-1.5"
                               >
-                                Fixo
+                                FIXO
                               </Badge>
                             )}
                           </div>
                           {c.secondaryPhone && (
-                            <div className="text-[11px] font-mono text-muted-foreground">
+                            <div className="text-[10px] font-mono text-muted-foreground">
                               2º: {c.secondaryPhone}
                             </div>
                           )}
@@ -256,33 +251,33 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
                       {/* Email */}
                       <TableCell>
                         {c.email ? (
-                          <div className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                            <Mail className="h-3 w-3 text-indigo-500 shrink-0" />
+                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono">
+                            <Mail className="h-3 w-3 text-indigo-400 shrink-0" />
                             <span className="truncate max-w-[180px]">{c.email}</span>
                           </div>
                         ) : (
-                          <span className="text-muted-foreground/40 text-xs">—</span>
+                          <span className="text-muted-foreground/30 text-xs font-mono">—</span>
                         )}
                       </TableCell>
 
                       {/* Company & Job */}
                       <TableCell>
                         {c.company || c.jobTitle ? (
-                          <div className="text-xs">
+                          <div className="text-xs font-mono">
                             {c.company && (
                               <div className="font-medium text-foreground flex items-center gap-1">
-                                <Building className="h-3 w-3 text-amber-500 shrink-0" />
+                                <Building className="h-3 w-3 text-amber-400 shrink-0" />
                                 {c.company}
                               </div>
                             )}
                             {c.jobTitle && (
-                              <div className="text-[11px] text-muted-foreground">
+                              <div className="text-[10px] text-muted-foreground">
                                 {c.jobTitle}
                               </div>
                             )}
                           </div>
                         ) : (
-                          <span className="text-muted-foreground/40 text-xs">—</span>
+                          <span className="text-muted-foreground/30 text-xs font-mono">—</span>
                         )}
                       </TableCell>
 
@@ -291,42 +286,42 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
                         {c.groupOrTag ? (
                           <Badge
                             variant="outline"
-                            className="text-[10px] bg-pink-50 text-pink-700 dark:bg-pink-950 dark:text-pink-300 border-pink-200"
+                            className="text-[10px] font-mono bg-pink-950/40 text-pink-400 border-pink-500/40 py-0.5"
                           >
                             <Tag className="h-2.5 w-2.5 mr-1" />
                             {c.groupOrTag}
                           </Badge>
                         ) : (
-                          <span className="text-muted-foreground/40 text-xs">—</span>
+                          <span className="text-muted-foreground/30 text-xs font-mono">—</span>
                         )}
                       </TableCell>
 
                       {/* Actions */}
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="flex items-center justify-end gap-1.5">
                           {c.formattedPhone && (
                             <>
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
-                                title="Abrir conversa no WhatsApp"
+                                className="h-8 w-8 rounded-lg bg-emerald-950/50 border border-emerald-500/30 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-900/60 shadow-xs"
+                                title="Abrir conversa direta no WhatsApp"
                                 onClick={() => handleOpenWhatsApp(c.formattedPhone)}
                               >
-                                <MessageCircle className="h-3.5 w-3.5" />
+                                <MessageCircle className="h-4 w-4" />
                               </Button>
 
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                className="h-8 w-8 rounded-lg bg-slate-900/60 border border-border/50 text-muted-foreground hover:text-foreground"
                                 title="Copiar telefone"
                                 onClick={() => handleCopyPhone(c.formattedPhone, c.id)}
                               >
                                 {copiedId === c.id ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  <Check className="h-4 w-4 text-emerald-400" />
                                 ) : (
-                                  <Copy className="h-3.5 w-3.5" />
+                                  <Copy className="h-4 w-4" />
                                 )}
                               </Button>
                             </>
@@ -342,33 +337,33 @@ export function ContactPreviewTable({ contacts }: ContactPreviewTableProps) {
         </div>
 
         {/* Pagination Bar */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-border bg-muted/10 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between px-5 py-3 border-t border-emerald-500/20 bg-slate-900/50 font-mono text-xs text-muted-foreground">
           <div>
-            Mostrando <strong>{paginatedContacts.length}</strong> de{" "}
-            <strong>{filteredContacts.length}</strong> contatos
+            REGISTROS: <strong>{paginatedContacts.length}</strong> /{" "}
+            <strong>{filteredContacts.length}</strong>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <Button
               variant="outline"
               size="icon"
-              className="h-7 w-7"
+              className="h-8 w-8 rounded-lg bg-slate-950 border-emerald-500/20"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
-              <ChevronLeft className="h-3.5 w-3.5" />
+              <ChevronLeft className="h-4 w-4" />
             </Button>
-            <span className="px-2">
-              Página {page} de {totalPages}
+            <span className="px-2 font-mono text-[11px]">
+              PÁGINA {page} DE {totalPages}
             </span>
             <Button
               variant="outline"
               size="icon"
-              className="h-7 w-7"
+              className="h-8 w-8 rounded-lg bg-slate-950 border-emerald-500/20"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             >
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
         </div>

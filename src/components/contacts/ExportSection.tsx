@@ -10,6 +10,8 @@ import {
   Layers,
   Share2,
   ExternalLink,
+  Zap,
+  Flame,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -38,7 +40,7 @@ interface ExportSectionProps {
 }
 
 export function ExportSection({ contacts, fileName = "contatos" }: ExportSectionProps) {
-  const [batchSize, setBatchSize] = useState<string>("0"); // 0 = all
+  const [batchSize, setBatchSize] = useState<string>("0");
   const [copiedTxt, setCopiedTxt] = useState(false);
 
   const baseFileName = fileName.replace(/\.[^/.]+$/, "");
@@ -52,7 +54,6 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
 
     const batch = parseInt(batchSize, 10);
     if (batch > 0 && contacts.length > batch) {
-      // Split into batches
       let part = 1;
       for (let i = 0; i < contacts.length; i += batch) {
         const chunk = contacts.slice(i, i + batch);
@@ -60,7 +61,7 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
         const blob = new Blob([vcfText], {
           type: "text/vcard;charset=utf-8",
         });
-        triggerFileDownload(blob, `${baseFileName}_parte_${part}.vcf`);
+        triggerFileDownload(blob, `${baseFileName}_lote_${part}.vcf`);
         part++;
       }
       toast.success(
@@ -104,19 +105,7 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
     toast.success("Planilha Excel (.xlsx) baixada com sucesso!");
   };
 
-  // 4. Export Clean CSV
-  const handleExportCSV = () => {
-    if (contacts.length === 0) {
-      toast.error("Nenhum contato disponível para exportar.");
-      return;
-    }
-    const csv = generateCleanCSV(contacts);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    triggerFileDownload(blob, `${baseFileName}_contatos.csv`);
-    toast.success("Arquivo CSV baixado com sucesso!");
-  };
-
-  // 5. Export TXT WhatsApp numbers
+  // 4. Export TXT WhatsApp numbers
   const handleExportTXT = (includeNames: boolean = false) => {
     if (contacts.length === 0) {
       toast.error("Nenhum contato disponível para exportar.");
@@ -140,7 +129,7 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
     const txt = generateWhatsAppListTXT(contacts, false);
     navigator.clipboard.writeText(txt);
     setCopiedTxt(true);
-    toast.success(`${contacts.length} números copiados para a área de transferência!`);
+    toast.success(`${contacts.length} números copiados com DDI para a área de transferência!`);
     setTimeout(() => setCopiedTxt(false), 2000);
   };
 
@@ -148,25 +137,25 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-foreground flex items-center gap-2">
-            <Download className="h-4 w-4 text-emerald-600" />
-            Opções de Exportação
+          <h3 className="text-base font-bold text-foreground font-mono flex items-center gap-2">
+            <Download className="h-4 w-4 text-emerald-400" />
+            CENTRAL DE EXPORTAÇÃO
           </h3>
           <p className="text-xs text-muted-foreground">
-            Escolha o formato ideal para salvar no celular, WhatsApp, Google Contatos ou CRM
+            Selecione o formato de saída para celular, WhatsApp, Google Contatos ou CRM
           </p>
         </div>
 
         {/* Batch split option */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 font-mono">
           <Label className="text-xs text-muted-foreground whitespace-nowrap">
-            Dividir vCard em lotes:
+            DIVIDIR EM LOTES:
           </Label>
           <Select value={batchSize} onValueChange={setBatchSize}>
-            <SelectTrigger className="w-[170px] text-xs">
+            <SelectTrigger className="w-[180px] text-xs font-mono bg-slate-900 border-border/60">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="bg-slate-950 border-emerald-500/30 font-mono text-xs">
               <SelectItem value="0" className="text-xs">
                 Arquivo Único (Todos)
               </SelectItem>
@@ -187,56 +176,58 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
       {/* Export Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* 1. vCard (.vcf) */}
-        <div className="relative group rounded-2xl border-2 border-emerald-500/40 bg-gradient-to-b from-emerald-50/50 via-card to-card dark:from-emerald-950/20 dark:via-card dark:to-card p-5 shadow-sm hover:shadow-md hover:border-emerald-500 transition-all flex flex-col justify-between">
-          <div className="space-y-3">
+        <div className="relative group rounded-3xl border-2 border-emerald-500/50 bg-gradient-to-b from-emerald-950/40 via-slate-950 to-slate-950 p-5 shadow-[0_0_30px_rgba(16,185,129,0.15)] hover:shadow-[0_0_40px_rgba(16,185,129,0.25)] hover:border-emerald-400 transition-all duration-300 flex flex-col justify-between overflow-hidden">
+          <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
+
+          <div className="space-y-3 relative z-10">
             <div className="flex items-center justify-between">
-              <div className="h-10 w-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
-                <Smartphone className="h-5 w-5" />
+              <div className="h-11 w-11 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-slate-950 flex items-center justify-center font-bold shadow-lg shadow-emerald-500/30">
+                <Smartphone className="h-6 w-6" />
               </div>
-              <Badge className="bg-emerald-600 text-white text-[10px] font-semibold">
-                ★ Recomendado
+              <Badge className="bg-emerald-500 text-slate-950 text-[10px] font-mono font-bold tracking-wider uppercase">
+                ★ RECOMENDADO
               </Badge>
             </div>
 
             <div>
-              <h4 className="font-bold text-sm text-foreground">
-                vCard (.VCF)
+              <h4 className="font-bold text-base text-foreground font-mono">
+                vCard (.VCF 3.0)
               </h4>
-              <p className="text-xs text-muted-foreground mt-1">
-                WhatsApp, iPhone (iOS), Android, iCloud e Outlook. Salva direto na agenda do celular!
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                WhatsApp, iPhone (iOS), Android e iCloud. Salva todos os contatos diretamente na agenda do smartphone.
               </p>
             </div>
           </div>
 
-          <div className="pt-4">
+          <div className="pt-4 relative z-10">
             <Button
               onClick={handleExportVCard}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm font-semibold text-xs"
+              className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 font-mono font-bold text-xs h-10 rounded-xl"
             >
-              <Download className="mr-1.5 h-4 w-4" />
-              Baixar vCard (.vcf)
+              <Download className="mr-2 h-4 w-4" />
+              BAIXAR VCARD (.VCF)
             </Button>
           </div>
         </div>
 
         {/* 2. Google Contacts CSV */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-blue-400 transition-all flex flex-col justify-between">
+        <div className="rounded-3xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/20 via-slate-950 to-slate-950 p-5 shadow-sm hover:shadow-[0_0_30px_rgba(6,182,212,0.15)] hover:border-cyan-400 transition-all duration-300 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="h-10 w-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 flex items-center justify-center">
-                <Share2 className="h-5 w-5" />
+              <div className="h-11 w-11 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shadow-md">
+                <Share2 className="h-6 w-6" />
               </div>
-              <Badge variant="outline" className="text-[10px] border-blue-200 text-blue-700 dark:text-blue-300">
-                Google
+              <Badge variant="outline" className="text-[10px] font-mono border-cyan-500/40 text-cyan-400">
+                GOOGLE CLOUD
               </Badge>
             </div>
 
             <div>
-              <h4 className="font-bold text-sm text-foreground">
+              <h4 className="font-bold text-base text-foreground font-mono">
                 Google Contatos (CSV)
               </h4>
-              <p className="text-xs text-muted-foreground mt-1">
-                Estrutura oficial compatível para importar em <strong>contacts.google.com</strong> e sincronizar com o Gmail.
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                Formato oficial Google para importar em <strong>contacts.google.com</strong> e sincronizar com o Gmail e celulares Android.
               </p>
             </div>
           </div>
@@ -245,66 +236,66 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
             <Button
               variant="outline"
               onClick={handleExportGoogleContacts}
-              className="w-full border-border hover:border-blue-500 hover:bg-blue-50/50 dark:hover:bg-blue-950/30 text-xs font-semibold"
+              className="w-full border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-500/10 text-cyan-300 font-mono font-bold text-xs h-10 rounded-xl"
             >
-              <Download className="mr-1.5 h-4 w-4 text-blue-600" />
-              Baixar CSV Google
+              <Download className="mr-2 h-4 w-4 text-cyan-400" />
+              BAIXAR CSV GOOGLE
             </Button>
           </div>
         </div>
 
         {/* 3. Excel (.xlsx) */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-teal-400 transition-all flex flex-col justify-between">
+        <div className="rounded-3xl border border-teal-500/30 bg-gradient-to-b from-teal-950/20 via-slate-950 to-slate-950 p-5 shadow-sm hover:shadow-[0_0_30px_rgba(20,184,166,0.15)] hover:border-teal-400 transition-all duration-300 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="h-10 w-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-600 flex items-center justify-center">
-                <FileSpreadsheet className="h-5 w-5" />
+              <div className="h-11 w-11 rounded-2xl bg-teal-500/10 border border-teal-500/30 text-teal-400 flex items-center justify-center shadow-md">
+                <FileSpreadsheet className="h-6 w-6" />
               </div>
-              <Badge variant="outline" className="text-[10px] border-teal-200 text-teal-700 dark:text-teal-300">
-                Excel
+              <Badge variant="outline" className="text-[10px] font-mono border-teal-500/40 text-teal-400">
+                PLANILHA EXCEL
               </Badge>
             </div>
 
             <div>
-              <h4 className="font-bold text-sm text-foreground">
-                Planilha Excel (.XLSX)
+              <h4 className="font-bold text-base text-foreground font-mono">
+                Excel Limpo (.XLSX)
               </h4>
-              <p className="text-xs text-muted-foreground mt-1">
-                Tabela limpa com todos os telefones formatados, DDI e nomes padronizados em colunas separadas.
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                Tabela tratada e padronizada com DDI (+55), nomes em Title Case e colunas organizadas.
               </p>
             </div>
           </div>
 
-          <div className="pt-4 flex flex-col gap-2">
+          <div className="pt-4">
             <Button
               variant="outline"
               onClick={handleExportExcel}
-              className="w-full border-border hover:border-teal-500 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 text-xs font-semibold"
+              className="w-full border-teal-500/30 hover:border-teal-400 hover:bg-teal-500/10 text-teal-300 font-mono font-bold text-xs h-10 rounded-xl"
             >
-              <Download className="mr-1.5 h-4 w-4 text-teal-600" />
-              Baixar Excel (.xlsx)
+              <Download className="mr-2 h-4 w-4 text-teal-400" />
+              BAIXAR EXCEL (.XLSX)
             </Button>
           </div>
         </div>
 
         {/* 4. WhatsApp TXT / List */}
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-sm hover:shadow-md hover:border-purple-400 transition-all flex flex-col justify-between">
+        <div className="rounded-3xl border border-purple-500/30 bg-gradient-to-b from-purple-950/20 via-slate-950 to-slate-950 p-5 shadow-sm hover:shadow-[0_0_30px_rgba(168,85,247,0.15)] hover:border-purple-400 transition-all duration-300 flex flex-col justify-between">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <div className="h-10 w-10 rounded-xl bg-purple-50 dark:bg-purple-950/50 text-purple-600 flex items-center justify-center">
-                <FileText className="h-5 w-5" />
+              <div className="h-11 w-11 rounded-2xl bg-purple-500/10 border border-purple-500/30 text-purple-400 flex items-center justify-center shadow-md">
+                <FileText className="h-6 w-6" />
               </div>
-              <Badge variant="outline" className="text-[10px] border-purple-200 text-purple-700 dark:text-purple-300">
-                Disparadores
+              <Badge variant="outline" className="text-[10px] font-mono border-purple-500/40 text-purple-400">
+                STREAM TXT
               </Badge>
             </div>
 
             <div>
-              <h4 className="font-bold text-sm text-foreground">
-                Lista de Telefones (TXT)
+              <h4 className="font-bold text-base text-foreground font-mono">
+                Lista de Números (TXT)
               </h4>
-              <p className="text-xs text-muted-foreground mt-1">
-                Apenas os números limpos com DDI para automação, CRM ou lista de transmissão.
+              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                Lista purificada de números com DDI para automações, disparadores e listas de transmissão.
               </p>
             </div>
           </div>
@@ -313,22 +304,22 @@ export function ExportSection({ contacts, fileName = "contatos" }: ExportSection
             <Button
               variant="outline"
               onClick={() => handleExportTXT(false)}
-              className="flex-1 border-border hover:border-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-950/30 text-xs font-semibold"
+              className="flex-1 border-purple-500/30 hover:border-purple-400 hover:bg-purple-500/10 text-purple-300 font-mono font-bold text-xs h-10 rounded-xl"
             >
-              <Download className="mr-1.5 h-4 w-4 text-purple-600" />
-              Baixar .TXT
+              <Download className="mr-1.5 h-4 w-4 text-purple-400" />
+              BAIXAR .TXT
             </Button>
             <Button
               variant="outline"
               size="icon"
               onClick={handleCopyNumbers}
-              className="h-9 w-9 border-border hover:border-purple-500"
+              className="h-10 w-10 border-purple-500/30 hover:border-purple-400 hover:bg-purple-500/10 rounded-xl"
               title="Copiar todos os números"
             >
               {copiedTxt ? (
-                <Check className="h-4 w-4 text-emerald-500" />
+                <Check className="h-4 w-4 text-emerald-400" />
               ) : (
-                <Copy className="h-4 w-4 text-purple-600" />
+                <Copy className="h-4 w-4 text-purple-400" />
               )}
             </Button>
           </div>
