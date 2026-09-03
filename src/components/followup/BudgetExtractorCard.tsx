@@ -8,15 +8,11 @@ import {
   DollarSign,
   Phone,
   User,
-  UploadCloud,
-  FileCheck2,
   Trash2,
   Send,
   Zap,
-  Info,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
@@ -26,56 +22,28 @@ import {
   type FollowUpItem,
   type FollowUpPriority,
   getRecommendedReturn,
-  formatCurrencyBRL,
 } from "@/lib/follow-up-types";
+import { performImageOCR, parseTextFromBudget } from "@/lib/ocr-parser";
 
 interface BudgetExtractorCardProps {
   onSaveFollowUp: (item: Omit<FollowUpItem, "id" | "createdAt">) => void;
 }
 
-const SAMPLE_PREVIEWS = [
-  {
-    name: "Mariana Vasconcelos",
-    phone: "(11) 98452-1140",
-    amount: 4850.0,
-    date: "03/09/2026",
-    reason: "Vai pensar" as FollowUpReason,
-    imageDesc: "Orçamento #4092 - Instalação de Sistema Solar Residencial",
-  },
-  {
-    name: "Gabriel Santos Engenharia",
-    phone: "(19) 99874-1234",
-    amount: 8750.0,
-    date: "03/09/2026",
-    reason: "Pediu desconto" as FollowUpReason,
-    imageDesc: "Proposta Comercial #8812 - Pacote Manutenção Anual",
-  },
-  {
-    name: "Patrícia Nogueira",
-    phone: "(21) 98123-5566",
-    amount: 3200.0,
-    date: "03/09/2026",
-    reason: "Vai falar com a esposa" as FollowUpReason,
-    imageDesc: "Orçamento #554 - Reforma Planejada e Acabamento",
-  },
-];
-
 export function BudgetExtractorCard({
   onSaveFollowUp,
 }: BudgetExtractorCardProps) {
-  // State for image pasting & AI analysis
-  const [imageSrc, setImageSrc] = useState<string | null>(
-    "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=600&auto=format&fit=crop&q=80"
-  );
+  // State for image pasting & AI OCR analysis
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-  const [analysisProgress, setAnalysisProgress] = useState<number>(100);
+  const [analysisProgress, setAnalysisProgress] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [hasExtracted, setHasExtracted] = useState<boolean>(false);
 
   // Extracted fields
-  const [clientName, setClientName] = useState<string>("Mariana Vasconcelos");
-  const [phone, setPhone] = useState<string>("(11) 98452-1140");
-  const [budgetAmount, setBudgetAmount] = useState<string>("4.850,00");
-  const [budgetDate, setBudgetDate] = useState<string>("03/09/2026");
+  const [clientName, setClientName] = useState<string>("");
+  const [phone, setPhone] = useState<string>("");
+  const [budgetAmount, setBudgetAmount] = useState<string>("");
+  const [budgetDate, setBudgetDate] = useState<string>("");
 
   // Reason and Return period states
   const [selectedReason, setSelectedReason] = useState<FollowUpReason>("Vai pensar");
@@ -90,64 +58,113 @@ export function BudgetExtractorCard({
     setSelectedReason(reason);
     const rec = getRecommendedReturn(reason);
     setAiRecommendation(rec);
-    setSelectedPeriod(rec); // Visual pre-selection as requested
+    setSelectedPeriod(rec);
   };
 
-  // Simulates AI parsing of an image
-  const processImageWithAI = (imgDataUrl: string, sampleData?: typeof SAMPLE_PREVIEWS[0]) => {
-    setImageSrc(imgDataUrl);
+  // Real AI OCR Processing
+  const processImageWithOCR = async (fileOrBlob: File | Blob, dataUrl?: string) => {
+    if (dataUrl) {
+      setImageSrc(dataUrl);
+    } else {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        if (e.target?.result) setImageSrc(e.target.result as string);
+      };
+      reader.readAsDataURL(fileOrBlob);
+    }
+
     setIsAnalyzing(true);
-    setAnalysisProgress(15);
+    setAnalysisProgress(10);
+    setHasExtracted(false);
 
-    const interval = setInterval(() => {
-      setAnalysisProgress((prev) => {
-        if (prev >= 90) {
-          clearInterval(interval);
-          return 90;
-        }
-        return prev + 25;
+    try {
+      const result = await performImageOCR(fileOrBlob, (progress) => {
+        setAnalysisProgress(progress);
       });
-    }, 200);
 
-    setTimeout(() => {
-      clearInterval(interval);
+      setClientName(result.clientName);
+      setPhone(result.phone);
+      setBudgetAmount(result.budgetAmount);
+      setBudgetDate(result.budgetDate);
+
+      if (result.inferredReason) {
+        handleSelectReason(result.inferredReason);
+      }
+
+      setHasExtracted(true);
+      toast.success("Orçamento lido pela IA com sucesso!", {
+        description: `Cliente: ${result.clientName} • Valor: R$ ${result.budgetAmount}`,
+      });
+    } catch (err) {
+      console.error("Erro ao analisar imagem:", err);
+      toast.error("Não foi possível ler todos os campos da imagem. Você pode preenchê-los manualmente.");
+    } finally {
       setIsAnalyzing(false);
       setAnalysisProgress(100);
-
-      // Populate extracted fields
-      const data = sampleData || SAMPLE_PREVIEWS[Math.floor(Math.random() * SAMPLE_PREVIEWS.length)];
-      setClientName(data.name);
-      setPhone(data.phone);
-      setBudgetAmount(data.amount.toLocaleString("pt-BR", { minimumFractionDigits: 2 }));
-      setBudgetDate(data.date);
-      handleSelectReason(data.reason);
-
-      toast.success("Orçamento processado com sucesso pela IA!", {
-        description: `Dados de ${data.name} extraídos com 99.4% de precisão.`,
-      });
-    }, 1200);
+    }
   };
 
-  // Global & Dropzone Clipboard Paste Listener
+  // Process text pasted directly (e.g. from WhatsApp text quote)
+  const processTextFromClipboard = (text: string) => {
+    setIsAnalyzing(true);
+    setAnalysisProgress(50);
+    setHasExtracted(false);
+
+    setTimeout(() => {
+      const result = parseTextFromBudget(text);
+      setClientName(result.clientName);
+      setPhone(result.phone);
+      setBudgetAmount(result.budgetAmount);
+      setBudgetDate(result.budgetDate);
+
+      if (result.inferredReason) {
+        handleSelectReason(result.inferredReason);
+      }
+
+      setIsAnalyzing(false);
+      setAnalysisProgress(100);
+      setHasExtracted(true);
+
+      toast.success("Texto do orçamento analisado pela IA!", {
+        description: `Cliente: ${result.clientName} • Valor: R$ ${result.budgetAmount}`,
+      });
+    }, 400);
+  };
+
+  // Global & Local Clipboard Paste Listener
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
       if (!items) return;
 
+      let foundImage = false;
+
       for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf("image") !== -1) {
           e.preventDefault();
+          foundImage = true;
           const blob = items[i].getAsFile();
           if (blob) {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-              if (event.target?.result) {
-                processImageWithAI(event.target.result as string);
-              }
-            };
-            reader.readAsDataURL(blob);
+            processImageWithOCR(blob);
           }
           break;
+        }
+      }
+
+      // If no image was pasted, check if user pasted a text quote
+      if (!foundImage) {
+        const text = e.clipboardData?.getData("text");
+        if (
+          text &&
+          text.trim().length > 10 &&
+          (text.includes("R$") ||
+            text.includes("Total") ||
+            text.includes("Orçamento") ||
+            text.includes("Cliente") ||
+            text.includes("Proposta"))
+        ) {
+          e.preventDefault();
+          processTextFromClipboard(text);
         }
       }
     };
@@ -159,13 +176,7 @@ export function BudgetExtractorCard({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          processImageWithAI(event.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      processImageWithOCR(file);
     }
   };
 
@@ -183,13 +194,7 @@ export function BudgetExtractorCard({
     setIsDragging(false);
     const file = e.dataTransfer.files?.[0];
     if (file && file.type.startsWith("image/")) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          processImageWithAI(event.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      processImageWithOCR(file);
     }
   };
 
@@ -198,13 +203,8 @@ export function BudgetExtractorCard({
     setClientName("");
     setPhone("");
     setBudgetAmount("");
-  };
-
-  const handleUseSample = (sample: typeof SAMPLE_PREVIEWS[0]) => {
-    processImageWithAI(
-      "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=600&auto=format&fit=crop&q=80",
-      sample
-    );
+    setBudgetDate("");
+    setHasExtracted(false);
   };
 
   const handleSave = () => {
@@ -233,7 +233,7 @@ export function BudgetExtractorCard({
       clientName,
       phone,
       budgetAmount: isNaN(numericAmount) ? 0 : numericAmount,
-      budgetDate,
+      budgetDate: budgetDate || "03/09/2026",
       reason: selectedReason,
       returnPeriod: selectedPeriod,
       priority,
@@ -245,6 +245,9 @@ export function BudgetExtractorCard({
     toast.success("Follow-up salvo com sucesso!", {
       description: `${clientName} foi adicionado à fila do dia.`,
     });
+
+    // Reset fields for the next quote
+    handleClearImage();
   };
 
   const reasonsList: FollowUpReason[] = [
@@ -263,18 +266,18 @@ export function BudgetExtractorCard({
         {/* ========================================================= */}
         {/* LEFT COLUMN: Paste Quote Print (Ctrl+V) & AI Scanner       */}
         {/* ========================================================= */}
-        <div className="lg:col-span-6 p-6 sm:p-7 flex flex-col justify-between space-y-5 bg-gradient-to-b from-slate-50/40 to-white">
+        <div className="lg:col-span-6 p-6 sm:p-7 flex flex-col justify-between space-y-4 bg-gradient-to-b from-slate-50/40 to-white">
           {/* Header */}
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 Cole o print do orçamento
-                <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+                <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200/70">
                   Ctrl+V
                 </span>
               </h2>
               <p className="text-xs text-slate-500">
-                Capture a tela do WhatsApp ou sistema e cole aqui
+                Pressione Ctrl+V em qualquer lugar da tela com o print copiado
               </p>
             </div>
 
@@ -298,7 +301,7 @@ export function BudgetExtractorCard({
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden min-h-[260px] sm:min-h-[300px] flex flex-col items-center justify-center p-6 text-center ${
+            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex-1 min-h-[320px] flex flex-col items-center justify-center p-6 text-center ${
               isDragging
                 ? "border-blue-500 bg-blue-50/50 scale-[0.99]"
                 : imageSrc
@@ -317,85 +320,56 @@ export function BudgetExtractorCard({
             {imageSrc ? (
               /* Image Preview & AI Scanner Overlay */
               <div className="relative w-full h-full flex flex-col items-center justify-center">
-                <div className="relative rounded-xl overflow-hidden shadow-sm max-h-[240px] w-full flex items-center justify-center bg-slate-100">
+                <div className="relative rounded-xl overflow-hidden shadow-sm max-h-[300px] w-full flex items-center justify-center bg-slate-100">
                   <img
                     src={imageSrc}
                     alt="Print do orçamento"
-                    className="w-full h-full object-cover max-h-[240px] rounded-xl"
+                    className="w-full h-full object-contain max-h-[300px] rounded-xl"
                   />
 
                   {/* AI Scanning Beam when analyzing */}
                   {isAnalyzing && (
-                    <div className="absolute inset-0 bg-blue-900/30 backdrop-blur-[1px] flex flex-col items-center justify-center gap-3">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
-                      <div className="h-11 w-11 rounded-2xl bg-white/95 shadow-lg flex items-center justify-center text-blue-600 animate-spin">
-                        <Loader2 className="h-6 w-6" />
+                    <div className="absolute inset-0 bg-blue-900/40 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3">
+                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
+                      <div className="h-12 w-12 rounded-2xl bg-white/95 shadow-xl flex items-center justify-center text-blue-600 animate-spin">
+                        <Loader2 className="h-7 w-7" />
                       </div>
-                      <div className="px-3.5 py-1.5 rounded-full bg-slate-900/90 text-white text-xs font-medium tracking-wide flex items-center gap-2 shadow-md">
-                        <Sparkles className="h-3.5 w-3.5 text-blue-400 animate-spin" />
-                        <span>IA analisando o orçamento ({analysisProgress}%)</span>
+                      <div className="px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold tracking-wide flex items-center gap-2 shadow-lg">
+                        <Sparkles className="h-4 w-4 text-blue-400 animate-spin" />
+                        <span>IA lendo o texto do orçamento... ({analysisProgress}%)</span>
                       </div>
                     </div>
                   )}
                 </div>
 
                 {!isAnalyzing && (
-                  <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                    <span>Print capturado • Clique ou cole outro (Ctrl+V)</span>
+                  <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 font-medium">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                    <span>Print lido pela IA • Clique ou cole outro (Ctrl+V)</span>
                   </div>
                 )}
               </div>
             ) : (
               /* Empty State: Prompt to Paste */
-              <div className="flex flex-col items-center space-y-3 py-4">
-                <div className="h-14 w-14 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-                  <ImageIcon className="h-7 w-7 stroke-[1.8]" />
+              <div className="flex flex-col items-center space-y-4 py-8">
+                <div className="h-16 w-16 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shadow-xs">
+                  <ImageIcon className="h-8 w-8 stroke-[1.8]" />
                 </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-slate-800">
+                <div className="space-y-1.5 max-w-xs">
+                  <p className="text-base font-bold text-slate-800">
                     Cole aqui o print do orçamento
                   </p>
-                  <p className="text-xs text-slate-400">
-                    Pressione <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[11px]">Ctrl+V</kbd> para colar aqui
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Pressione <kbd className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-700 font-mono text-xs font-semibold shadow-xs">Ctrl+V</kbd> para colar aqui
                   </p>
                 </div>
                 <div className="pt-2">
-                  <span className="text-[11px] text-blue-600 bg-blue-50 hover:bg-blue-100/80 px-3 py-1.5 rounded-lg font-medium transition-colors border border-blue-200/50">
-                    Ou clique para selecionar imagem
+                  <span className="text-xs text-blue-600 bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl font-semibold transition-colors border border-blue-200/60">
+                    Ou clique para selecionar arquivo
                   </span>
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Quick Sample Selector */}
-          <div className="pt-1">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                Exemplos para teste rápido:
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {SAMPLE_PREVIEWS.map((sample, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleUseSample(sample);
-                  }}
-                  className="text-left p-2 rounded-xl border border-slate-200/80 bg-white hover:border-blue-400 hover:bg-blue-50/40 transition-all text-xs group"
-                >
-                  <div className="font-semibold text-slate-800 truncate group-hover:text-blue-600">
-                    {sample.name.split(" ")[0]}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono">
-                    {formatCurrencyBRL(sample.amount)}
-                  </div>
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 
@@ -413,9 +387,31 @@ export function BudgetExtractorCard({
             </div>
 
             {/* Status Green Badge */}
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-xs font-semibold">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Análise concluída</span>
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${
+                isAnalyzing
+                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                  : hasExtracted || clientName
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                  : "bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isAnalyzing
+                    ? "bg-blue-500 animate-spin"
+                    : hasExtracted || clientName
+                    ? "bg-emerald-500 animate-pulse"
+                    : "bg-slate-400"
+                }`}
+              />
+              <span>
+                {isAnalyzing
+                  ? "Processando OCR..."
+                  : hasExtracted || clientName
+                  ? "Análise concluída"
+                  : "Aguardando imagem"}
+              </span>
             </div>
           </div>
 
