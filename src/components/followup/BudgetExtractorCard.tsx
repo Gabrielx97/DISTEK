@@ -29,7 +29,7 @@ import {
 } from "@/lib/follow-up-types";
 import {
   performCasaDoAcoOCR,
-  parseCasaDoAcoBudget,
+  parseCasaDoAcoTemplate,
   type ParsedOCRResult,
 } from "@/lib/ocr-parser";
 
@@ -157,7 +157,7 @@ export function BudgetExtractorCard({
     setHasProcessed(false);
 
     setTimeout(() => {
-      const result = parseCasaDoAcoBudget(text);
+      const result = parseCasaDoAcoTemplate(text);
       setClientName(result.clientName);
       setPhone(result.phone);
       setBudgetAmount(result.budgetAmount);
