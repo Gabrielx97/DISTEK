@@ -3,6 +3,7 @@ import {
   Image as ImageIcon,
   Sparkles,
   CheckCircle2,
+  AlertCircle,
   Loader2,
   Calendar,
   DollarSign,
@@ -10,7 +11,10 @@ import {
   User,
   Trash2,
   Send,
-  Zap,
+  FileText,
+  ChevronDown,
+  ChevronUp,
+  HelpCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +27,11 @@ import {
   type FollowUpPriority,
   getRecommendedReturn,
 } from "@/lib/follow-up-types";
-import { performImageOCR, parseTextFromBudget } from "@/lib/ocr-parser";
+import {
+  performImageOCR,
+  parseTextFromBudget,
+  type ParsedOCRResult,
+} from "@/lib/ocr-parser";
 
 interface BudgetExtractorCardProps {
   onSaveFollowUp: (item: Omit<FollowUpItem, "id" | "createdAt">) => void;
@@ -37,13 +45,30 @@ export function BudgetExtractorCard({
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisProgress, setAnalysisProgress] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [hasExtracted, setHasExtracted] = useState<boolean>(false);
+  const [hasProcessed, setHasProcessed] = useState<boolean>(false);
 
-  // Extracted fields
+  // Extracted fields (strictly empty unless detected by OCR)
   const [clientName, setClientName] = useState<string>("");
   const [phone, setPhone] = useState<string>("");
   const [budgetAmount, setBudgetAmount] = useState<string>("");
   const [budgetDate, setBudgetDate] = useState<string>("");
+
+  // Tracking which fields were actually detected by OCR vs missing
+  const [fieldsDetected, setFieldsDetected] = useState<{
+    clientName: boolean;
+    phone: boolean;
+    budgetAmount: boolean;
+    budgetDate: boolean;
+  }>({
+    clientName: false,
+    phone: false,
+    budgetAmount: false,
+    budgetDate: false,
+  });
+
+  // Raw OCR debug text
+  const [rawOcrText, setRawOcrText] = useState<string>("");
+  const [showRawText, setShowRawText] = useState<boolean>(false);
 
   // Reason and Return period states
   const [selectedReason, setSelectedReason] = useState<FollowUpReason>("Vai pensar");
@@ -61,7 +86,7 @@ export function BudgetExtractorCard({
     setSelectedPeriod(rec);
   };
 
-  // Real AI OCR Processing
+  // Real OCR processor - Zero simulated or fake values
   const processImageWithOCR = async (fileOrBlob: File | Blob, dataUrl?: string) => {
     if (dataUrl) {
       setImageSrc(dataUrl);
@@ -75,29 +100,50 @@ export function BudgetExtractorCard({
 
     setIsAnalyzing(true);
     setAnalysisProgress(10);
-    setHasExtracted(false);
+    setHasProcessed(false);
 
     try {
-      const result = await performImageOCR(fileOrBlob, (progress) => {
+      const result: ParsedOCRResult = await performImageOCR(fileOrBlob, (progress) => {
         setAnalysisProgress(progress);
       });
 
+      // Populate ONLY what was actually extracted
       setClientName(result.clientName);
       setPhone(result.phone);
       setBudgetAmount(result.budgetAmount);
       setBudgetDate(result.budgetDate);
+      setFieldsDetected(result.fieldsDetected);
+      setRawOcrText(result.rawText || "Nenhum texto legível foi detectado pelo OCR nesta imagem.");
 
       if (result.inferredReason) {
         handleSelectReason(result.inferredReason);
       }
 
-      setHasExtracted(true);
-      toast.success("Orçamento lido pela IA com sucesso!", {
-        description: `Cliente: ${result.clientName} • Valor: R$ ${result.budgetAmount}`,
-      });
+      setHasProcessed(true);
+
+      const detectedCount = Object.values(result.fieldsDetected).filter(Boolean).length;
+
+      if (detectedCount === 4) {
+        toast.success("Todos os dados do orçamento foram extraídos pela IA!");
+      } else if (detectedCount > 0) {
+        toast.info(
+          `IA extraiu ${detectedCount} de 4 campos. Complete os campos vazios manualmente.`
+        );
+      } else {
+        toast.warning(
+          "Não foi possível identificar os campos automaticamente. Por favor, preencha manualmente."
+        );
+      }
     } catch (err) {
-      console.error("Erro ao analisar imagem:", err);
-      toast.error("Não foi possível ler todos os campos da imagem. Você pode preenchê-los manualmente.");
+      console.error("Erro na leitura OCR:", err);
+      toast.error("Erro ao processar imagem. Preencha os campos manualmente.");
+      setFieldsDetected({
+        clientName: false,
+        phone: false,
+        budgetAmount: false,
+        budgetDate: false,
+      });
+      setHasProcessed(true);
     } finally {
       setIsAnalyzing(false);
       setAnalysisProgress(100);
@@ -108,7 +154,7 @@ export function BudgetExtractorCard({
   const processTextFromClipboard = (text: string) => {
     setIsAnalyzing(true);
     setAnalysisProgress(50);
-    setHasExtracted(false);
+    setHasProcessed(false);
 
     setTimeout(() => {
       const result = parseTextFromBudget(text);
@@ -116,6 +162,8 @@ export function BudgetExtractorCard({
       setPhone(result.phone);
       setBudgetAmount(result.budgetAmount);
       setBudgetDate(result.budgetDate);
+      setFieldsDetected(result.fieldsDetected);
+      setRawOcrText(text);
 
       if (result.inferredReason) {
         handleSelectReason(result.inferredReason);
@@ -123,15 +171,18 @@ export function BudgetExtractorCard({
 
       setIsAnalyzing(false);
       setAnalysisProgress(100);
-      setHasExtracted(true);
+      setHasProcessed(true);
 
-      toast.success("Texto do orçamento analisado pela IA!", {
-        description: `Cliente: ${result.clientName} • Valor: R$ ${result.budgetAmount}`,
-      });
-    }, 400);
+      const detectedCount = Object.values(result.fieldsDetected).filter(Boolean).length;
+      if (detectedCount > 0) {
+        toast.success(`Texto analisado! ${detectedCount} de 4 campos identificados.`);
+      } else {
+        toast.info("Texto recebido. Preencha os campos necessários manualmente.");
+      }
+    }, 300);
   };
 
-  // Global & Local Clipboard Paste Listener
+  // Global & Dropzone Clipboard Paste Listener
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -151,16 +202,17 @@ export function BudgetExtractorCard({
         }
       }
 
-      // If no image was pasted, check if user pasted a text quote
+      // If no image, check for formatted text
       if (!foundImage) {
         const text = e.clipboardData?.getData("text");
         if (
           text &&
-          text.trim().length > 10 &&
+          text.trim().length > 5 &&
           (text.includes("R$") ||
             text.includes("Total") ||
             text.includes("Orçamento") ||
             text.includes("Cliente") ||
+            text.includes("Valor") ||
             text.includes("Proposta"))
         ) {
           e.preventDefault();
@@ -204,16 +256,22 @@ export function BudgetExtractorCard({
     setPhone("");
     setBudgetAmount("");
     setBudgetDate("");
-    setHasExtracted(false);
+    setRawOcrText("");
+    setFieldsDetected({
+      clientName: false,
+      phone: false,
+      budgetAmount: false,
+      budgetDate: false,
+    });
+    setHasProcessed(false);
   };
 
   const handleSave = () => {
     if (!clientName.trim()) {
-      toast.error("Preencha o nome do cliente antes de salvar.");
+      toast.error("Nome do cliente é obrigatório. Preencha manualmente.");
       return;
     }
 
-    // Clean numeric value
     const numericAmount = parseFloat(
       budgetAmount.replace(/\./g, "").replace(",", ".") || "0"
     );
@@ -230,10 +288,10 @@ export function BudgetExtractorCard({
     const minutes = String(now.getMinutes()).padStart(2, "0");
 
     onSaveFollowUp({
-      clientName,
-      phone,
+      clientName: clientName.trim(),
+      phone: phone.trim() || "(00) 00000-0000",
       budgetAmount: isNaN(numericAmount) ? 0 : numericAmount,
-      budgetDate: budgetDate || "03/09/2026",
+      budgetDate: budgetDate.trim() || `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()}`,
       reason: selectedReason,
       returnPeriod: selectedPeriod,
       priority,
@@ -246,7 +304,7 @@ export function BudgetExtractorCard({
       description: `${clientName} foi adicionado à fila do dia.`,
     });
 
-    // Reset fields for the next quote
+    // Reset for next print
     handleClearImage();
   };
 
@@ -259,6 +317,8 @@ export function BudgetExtractorCard({
   ];
 
   const returnOptions: ReturnPeriod[] = ["Amanhã", "2 dias", "3 dias", "1 semana"];
+
+  const detectedFieldsCount = Object.values(fieldsDetected).filter(Boolean).length;
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_4px_24px_rgba(0,0,0,0.03)] overflow-hidden transition-all">
@@ -301,7 +361,7 @@ export function BudgetExtractorCard({
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex-1 min-h-[320px] flex flex-col items-center justify-center p-6 text-center ${
+            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex-1 min-h-[340px] flex flex-col items-center justify-center p-6 text-center ${
               isDragging
                 ? "border-blue-500 bg-blue-50/50 scale-[0.99]"
                 : imageSrc
@@ -329,14 +389,14 @@ export function BudgetExtractorCard({
 
                   {/* AI Scanning Beam when analyzing */}
                   {isAnalyzing && (
-                    <div className="absolute inset-0 bg-blue-900/40 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3">
-                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
+                    <div className="absolute inset-0 bg-blue-950/50 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3">
+                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
                       <div className="h-12 w-12 rounded-2xl bg-white/95 shadow-xl flex items-center justify-center text-blue-600 animate-spin">
                         <Loader2 className="h-7 w-7" />
                       </div>
                       <div className="px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold tracking-wide flex items-center gap-2 shadow-lg">
                         <Sparkles className="h-4 w-4 text-blue-400 animate-spin" />
-                        <span>IA lendo o texto do orçamento... ({analysisProgress}%)</span>
+                        <span>OCR lendo texto do print... ({analysisProgress}%)</span>
                       </div>
                     </div>
                   )}
@@ -345,7 +405,7 @@ export function BudgetExtractorCard({
                 {!isAnalyzing && (
                   <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 font-medium">
                     <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    <span>Print lido pela IA • Clique ou cole outro (Ctrl+V)</span>
+                    <span>Print capturado • Pressione Ctrl+V para trocar</span>
                   </div>
                 )}
               </div>
@@ -365,12 +425,33 @@ export function BudgetExtractorCard({
                 </div>
                 <div className="pt-2">
                   <span className="text-xs text-blue-600 bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl font-semibold transition-colors border border-blue-200/60">
-                    Ou clique para selecionar arquivo
+                    Ou clique para selecionar imagem
                   </span>
                 </div>
               </div>
             )}
           </div>
+
+          {/* OCR Raw Text Debug (Collapsible) */}
+          {rawOcrText && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRawText(!showRawText)}
+                className="text-[11px] text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1 transition-colors"
+              >
+                <FileText className="h-3 w-3 text-slate-400" />
+                <span>{showRawText ? "Ocultar" : "Ver"} texto bruto reconhecido pelo OCR</span>
+                {showRawText ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              </button>
+
+              {showRawText && (
+                <div className="mt-2 p-3 rounded-xl bg-slate-100/80 border border-slate-200 text-[11px] font-mono text-slate-700 max-h-32 overflow-y-auto whitespace-pre-wrap">
+                  {rawOcrText}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ========================================================= */}
@@ -386,13 +467,15 @@ export function BudgetExtractorCard({
               <Sparkles className="h-4 w-4 text-blue-600" />
             </div>
 
-            {/* Status Green Badge */}
+            {/* Status Badge */}
             <div
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${
                 isAnalyzing
                   ? "bg-blue-50 text-blue-700 border-blue-200"
-                  : hasExtracted || clientName
+                  : hasProcessed && detectedFieldsCount > 0
                   ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                  : hasProcessed && detectedFieldsCount === 0
+                  ? "bg-amber-50 text-amber-700 border-amber-200/80"
                   : "bg-slate-50 text-slate-500 border-slate-200"
               }`}
             >
@@ -400,16 +483,22 @@ export function BudgetExtractorCard({
                 className={`h-1.5 w-1.5 rounded-full ${
                   isAnalyzing
                     ? "bg-blue-500 animate-spin"
-                    : hasExtracted || clientName
+                    : hasProcessed && detectedFieldsCount > 0
                     ? "bg-emerald-500 animate-pulse"
+                    : hasProcessed && detectedFieldsCount === 0
+                    ? "bg-amber-500"
                     : "bg-slate-400"
                 }`}
               />
               <span>
                 {isAnalyzing
                   ? "Processando OCR..."
-                  : hasExtracted || clientName
-                  ? "Análise concluída"
+                  : hasProcessed && detectedFieldsCount === 4
+                  ? "Análise concluída (100%)"
+                  : hasProcessed && detectedFieldsCount > 0
+                  ? `Análise concluída (${detectedFieldsCount}/4 campos)`
+                  : hasProcessed
+                  ? "Preencha manualmente"
                   : "Aguardando imagem"}
               </span>
             </div>
@@ -419,38 +508,67 @@ export function BudgetExtractorCard({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Field: Cliente */}
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                <User className="h-3.5 w-3.5 text-slate-400" />
-                Cliente
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
+                  <User className="h-3.5 w-3.5 text-slate-400" />
+                  Cliente
+                </Label>
+                {hasProcessed && !clientName && (
+                  <span className="text-[10px] text-amber-600 font-medium">
+                    Preencha manualmente
+                  </span>
+                )}
+              </div>
               <Input
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
-                placeholder="Nome do cliente"
-                className="rounded-xl border-slate-200 text-sm font-medium focus-visible:ring-blue-500 bg-slate-50/40"
+                placeholder={hasProcessed ? "Preencha manualmente" : "Nome do cliente"}
+                className={`rounded-xl text-sm font-medium focus-visible:ring-blue-500 ${
+                  hasProcessed && !clientName
+                    ? "border-amber-300 bg-amber-50/30 placeholder:text-amber-500/70"
+                    : "border-slate-200 bg-slate-50/40"
+                }`}
               />
             </div>
 
             {/* Field: Telefone */}
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5 text-slate-400" />
-                Telefone
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-slate-400" />
+                  Telefone
+                </Label>
+                {hasProcessed && !phone && (
+                  <span className="text-[10px] text-amber-600 font-medium">
+                    Preencha manualmente
+                  </span>
+                )}
+              </div>
               <Input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="(00) 00000-0000"
-                className="rounded-xl border-slate-200 text-sm font-mono text-slate-800 focus-visible:ring-blue-500 bg-slate-50/40"
+                placeholder={hasProcessed ? "Preencha manualmente" : "(00) 00000-0000"}
+                className={`rounded-xl text-sm font-mono focus-visible:ring-blue-500 ${
+                  hasProcessed && !phone
+                    ? "border-amber-300 bg-amber-50/30 placeholder:text-amber-500/70"
+                    : "border-slate-200 text-slate-800 bg-slate-50/40"
+                }`}
               />
             </div>
 
             {/* Field: Valor do orçamento - ELEGANT, NORMAL SIZE, NOT GIANT */}
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                <DollarSign className="h-3.5 w-3.5 text-slate-400" />
-                Valor do orçamento
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
+                  <DollarSign className="h-3.5 w-3.5 text-slate-400" />
+                  Valor do orçamento
+                </Label>
+                {hasProcessed && !budgetAmount && (
+                  <span className="text-[10px] text-amber-600 font-medium">
+                    Preencha manualmente
+                  </span>
+                )}
+              </div>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
                   R$
@@ -458,23 +576,38 @@ export function BudgetExtractorCard({
                 <Input
                   value={budgetAmount}
                   onChange={(e) => setBudgetAmount(e.target.value)}
-                  placeholder="0,00"
-                  className="pl-8 rounded-xl border-slate-200 text-sm font-bold text-slate-900 focus-visible:ring-blue-500 bg-slate-50/40"
+                  placeholder={hasProcessed ? "0,00 (Preencha manualmente)" : "0,00"}
+                  className={`pl-8 rounded-xl text-sm font-bold focus-visible:ring-blue-500 ${
+                    hasProcessed && !budgetAmount
+                      ? "border-amber-300 bg-amber-50/30 placeholder:text-amber-500/70"
+                      : "border-slate-200 text-slate-900 bg-slate-50/40"
+                  }`}
                 />
               </div>
             </div>
 
             {/* Field: Data do orçamento */}
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                Data do orçamento
-              </Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                  Data do orçamento
+                </Label>
+                {hasProcessed && !budgetDate && (
+                  <span className="text-[10px] text-amber-600 font-medium">
+                    Preencha manualmente
+                  </span>
+                )}
+              </div>
               <Input
                 value={budgetDate}
                 onChange={(e) => setBudgetDate(e.target.value)}
-                placeholder="DD/MM/AAAA"
-                className="rounded-xl border-slate-200 text-sm font-medium text-slate-800 focus-visible:ring-blue-500 bg-slate-50/40"
+                placeholder={hasProcessed ? "DD/MM/AAAA (Preencha manualmente)" : "DD/MM/AAAA"}
+                className={`rounded-xl text-sm font-medium focus-visible:ring-blue-500 ${
+                  hasProcessed && !budgetDate
+                    ? "border-amber-300 bg-amber-50/30 placeholder:text-amber-500/70"
+                    : "border-slate-200 text-slate-800 bg-slate-50/40"
+                }`}
               />
             </div>
           </div>
