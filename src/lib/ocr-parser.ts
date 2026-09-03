@@ -618,356 +618,273 @@ export function parseCasaDoAcoTemplate(
   }
 
   // =========================================================================
-  // 2. CELULAR — Localização Espacial de Palavra (v2)
+  // 2. CELULAR — Linha da âncora apenas (sem fallback, sem deslocamento)
+  //
+  // Regra: localiza a palavra "Celular" (e variações OCR) no OCR.
+  //        Captura SOMENTE o texto à direita na MESMA linha.
+  //        Ignora o token âncora e qualquer separador (':' '=').
+  //        Se não encontrar → phone permanece "não encontrado".
   // =========================================================================
 
-  // OCR variations for "Celular" label word
+  // OCR variations for the "Celular" label word (whole-word match)
   const celularAnchorRegex = /^(?:Celular|Celuiar|Cellular|CeIuIar|CeIuiar|Celulari|Celulart|Cetular|Celuiarr|WhatsApp|Whatsapp|Fone|Telefone|Tel)$/i;
-  // Also accept "Celular:" as a single token from OCR
-  const celularAnchorRegexWithColon = /^(?:Celular|Celuiar|Cellular|CeIuIar|CeIuiar|Celulari|Celulart|Cetular|Celuiarr|WhatsApp|Whatsapp|Fone|Telefone|Tel)[:\s]*/i;
 
   console.log("[OCR-DEBUG] === EXTRAÇÃO CELULAR ===");
+  console.log("[OCR-DEBUG] Texto bruto da linha que contém 'Celular':", "(aguardando localização)");
 
-  if (hasWords) {
-    // --- Strategy 1: Spatial word search ---
-    const celularResult = findValueNextToAnchor(words, celularAnchorRegex);
+  // ─────────────────────────────────────────────────────────────────────────
+  // Estratégia única: localizar a linha que contém o token âncora "Celular"
+  // e capturar SOMENTE o texto à direita na MESMA linha.
+  // Sem fallback, sem deslocamento, sem leitura de outras partes.
+  // ─────────────────────────────────────────────────────────────────────────
 
-    if (celularResult) {
-      const { anchorBbox, valueBbox, rawText, anchorWord } = celularResult;
+  // Regex para encontrar linhas que contenham o label Celular (e variações OCR)
+  // e capturar tudo que vem DEPOIS dos dois-pontos/espaços na mesma linha.
+  const celularLineRegex = /(?:Celular|Celuiar|Cellular|CeIuIar|CeIuiar|Celulari|Celulart|Cetular|Celuiarr|WhatsApp|Whatsapp|Fone|Telefone|Tel)[:\s=]+(.*)/i;
 
-      console.log(`[OCR-DEBUG] Âncora "Celular" encontrada: "${anchorWord.text}" @ bbox`, anchorBbox);
-      console.log(`[OCR-DEBUG] Texto bruto ao lado: "${rawText}"`);
-      console.log(`[OCR-DEBUG] Palavras capturadas: [${celularResult.valueWords.map((w) => `"${w.text}"`).join(", ")}]`);
+  (() => {
+    // 1. Tenta via palavras com bbox (mais preciso)
+    if (hasWords) {
+      const anchorIdx = words.findIndex((w) => celularAnchorRegex.test(w.text));
+      if (anchorIdx !== -1) {
+        const anchorWord = words[anchorIdx];
+        const anchorBbox = anchorWord.bbox;
+        const sameLineYCenter = (anchorBbox.y0 + anchorBbox.y1) / 2;
+        const lineHeightApprox = Math.max(12, anchorBbox.y1 - anchorBbox.y0);
 
-      // Register anchor debug box
-      detectedBoxes.push({
-        field: "anchor",
-        label: "Âncora Celular",
-        color: "#8b5cf6",
-        bbox: anchorBbox,
-        value: anchorWord.text,
-      });
-
-      if (rawText) {
-        rawPhoneFound = `Palavra âncora "${anchorWord.text}" @ (${anchorBbox.x0},${anchorBbox.y0}) → texto ao lado: "${rawText}"`;
-
-        const match = rawText.match(phonePatternRegex);
-        if (match) {
-          phone = formatBrazilianPhone(match[0]);
-          console.log(`[OCR-DEBUG] Celular validado (regex): "${phone}"`);
-        } else {
-          const digits = rawText.replace(/\D/g, "");
-          if (digits.length >= 8) {
-            phone = formatBrazilianPhone(rawText);
-            console.log(`[OCR-DEBUG] Celular validado (dígitos >= 8): "${phone}"`);
-          } else {
-            console.log(`[OCR-DEBUG] Celular: texto "${rawText}" não passou validação (dígitos=${digits.length})`);
-          }
-        }
-
-        if (phone && valueBbox) {
-          detectedBoxes.push({
-            field: "phone",
-            label: "Celular",
-            color: "#8b5cf6",
-            bbox: valueBbox,
-            value: phone,
+        // Coletar palavras à DIREITA na mesma linha (apenas mesma linha — sem linha abaixo)
+        const sameLineRight = words
+          .slice(anchorIdx + 1)
+          .filter((w) => {
+            const wCenterY = (w.bbox.y0 + w.bbox.y1) / 2;
+            const onSameLine =
+              (anchorWord.lineIdx !== -1 && w.lineIdx === anchorWord.lineIdx) ||
+              Math.abs(wCenterY - sameLineYCenter) < lineHeightApprox * 0.7;
+            return onSameLine && w.bbox.x0 > anchorBbox.x0 && !/^[:=\-|]+$/.test(w.text.trim());
           });
+
+        const rawText = sameLineRight.map((w) => w.text).join(" ").trim();
+
+        // Log do texto bruto encontrado na região azul
+        console.log(`[OCR-DEBUG] Âncora "Celular" encontrada: "${anchorWord.text}" @ bbox`, anchorBbox);
+        console.log(`[OCR-DEBUG] [REGIÃO AZUL] Texto bruto ao lado (mesma linha): "${rawText}"`);
+        console.log(`[OCR-DEBUG] Palavras capturadas: [${sameLineRight.map((w) => `"${w.text}"@(${w.bbox.x0},${w.bbox.y0})`).join(", ")}]`);
+
+        // Retângulo de debug: âncora (tracejado)
+        detectedBoxes.push({ field: "anchor", label: "Âncora Celular", color: "#3b82f6", bbox: anchorBbox, value: anchorWord.text });
+
+        rawPhoneFound = `Âncora "${anchorWord.text}" @ (${anchorBbox.x0},${anchorBbox.y0}) → texto bruto na mesma linha: "${rawText}"`;
+
+        if (rawText) {
+          // Extrair apenas dígitos e validar
+          const onlyDigits = rawText.replace(/\D/g, "");
+          console.log(`[OCR-DEBUG] Dígitos extraídos do texto bruto: "${onlyDigits}" (${onlyDigits.length} dígitos)`);
+
+          const matchResult = rawText.match(phonePatternRegex);
+          if (matchResult) {
+            phone = formatBrazilianPhone(matchResult[0]);
+            console.log(`[OCR-DEBUG] Celular validado por regex: "${phone}"`);
+          } else if (onlyDigits.length >= 8) {
+            phone = formatBrazilianPhone(rawText);
+            console.log(`[OCR-DEBUG] Celular validado por dígitos (>= 8): "${phone}"`);
+          } else {
+            rawPhoneFailureReason = `Texto encontrado na região azul: "${rawText}" (${onlyDigits.length} dígitos) — não passou validação como número telefônico.`;
+            console.log("[OCR-DEBUG]", rawPhoneFailureReason);
+          }
+
+          if (phone && sameLineRight.length > 0) {
+            const vBbox = {
+              x0: Math.min(...sameLineRight.map((w) => w.bbox.x0)),
+              y0: Math.min(...sameLineRight.map((w) => w.bbox.y0)),
+              x1: Math.max(...sameLineRight.map((w) => w.bbox.x1)),
+              y1: Math.max(...sameLineRight.map((w) => w.bbox.y1)),
+            };
+            detectedBoxes.push({ field: "phone", label: "Celular", color: "#3b82f6", bbox: vBbox, value: phone });
+          }
+        } else {
+          rawPhoneFailureReason = `Âncora "${anchorWord.text}" encontrada em (${anchorBbox.x0},${anchorBbox.y0}), mas nenhuma palavra encontrada à direita na MESMA linha.`;
+          console.log("[OCR-DEBUG]", rawPhoneFailureReason);
         }
+        return; // Âncora encontrada — não vai para busca por linha
       } else {
-        console.log(`[OCR-DEBUG] Âncora "Celular" localizada mas sem texto ao lado/abaixo.`);
-        rawPhoneFailureReason = `Âncora "${anchorWord.text}" encontrada em (${anchorBbox.x0},${anchorBbox.y0}), mas nenhuma palavra de valor foi capturada à direita nem abaixo.`;
+        console.log("[OCR-DEBUG] Nenhuma palavra âncora 'Celular' (e variações) encontrada no array de palavras. Tentando por linha...");
       }
-    } else {
-      console.log("[OCR-DEBUG] Nenhuma âncora 'Celular' (e variações) encontrada no array de palavras.");
     }
-  }
 
-  // --- Strategy 2 (line-based fallback) --- used when wordsWithBbox unavailable OR spatial failed
-  if (!phone) {
-    console.log("[OCR-DEBUG] Celular: iniciando fallback por linha...");
-    const celularLineRegex = /(?:Celular|Celuiar|Cellular|CeIuIar|CeIuiar|Celulari|Celulart|Cetular|Celuiarr|Cel\b|WhatsApp|Whatsapp|Fone|Telefone|Tel)[\s:=]*(.*)/i;
+    // 2. Fallback leve: busca na linha do texto completo (somente quando wordsWithBbox indisponível)
+    //    Ainda assim, lê SOMENTE o que está na mesma linha — sem deslocamento.
+    for (const lineObj of linesList) {
+      const m = lineObj.text.match(celularLineRegex);
+      if (m && m[1] !== undefined) {
+        const rawText = m[1].trim();
+        console.log(`[OCR-DEBUG] [REGIÃO AZUL] Linha com âncora: "${lineObj.text}"`);
+        console.log(`[OCR-DEBUG] Texto bruto após o label: "${rawText}"`);
 
-    // A: below 'Para' block
-    if (idxPara !== -1) {
-      for (let j = idxPara + 1; j <= Math.min(linesList.length - 1, idxPara + 8); j++) {
-        const lineObj = linesList[j];
-        const textLine = lineObj.text;
+        rawPhoneFound = `Linha com âncora Celular: "${lineObj.text}" → texto após label: "${rawText}"`;
 
-        if (celularLineRegex.test(textLine) || phonePatternRegex.test(textLine)) {
-          rawPhoneFound = `[Fallback linha] Abaixo de 'Para' (L${j}): "${textLine}"`;
-          console.log(`[OCR-DEBUG] Celular fallback linha ${j}: "${textLine}"`);
+        const onlyDigits = rawText.replace(/\D/g, "");
+        console.log(`[OCR-DEBUG] Dígitos: "${onlyDigits}" (${onlyDigits.length})`);
 
-          const afterMatch = textLine.match(celularLineRegex);
-          let candidateStr = afterMatch && afterMatch[1] ? afterMatch[1].trim() : textLine;
-
-          if (!candidateStr && j + 1 < linesList.length) {
-            candidateStr = linesList[j + 1].text.trim();
-            rawPhoneFound += ` → "${candidateStr}"`;
-          }
-
-          const match = candidateStr.match(phonePatternRegex) || textLine.match(phonePatternRegex);
-          if (match) {
-            phone = formatBrazilianPhone(match[0]);
-            detectedBoxes.push({ field: "phone", label: "Celular", color: "#8b5cf6", bbox: lineObj.bbox, value: phone });
-            break;
-          } else {
-            const digits = candidateStr.replace(/\D/g, "");
-            if (digits.length >= 8) {
-              phone = formatBrazilianPhone(candidateStr);
-              detectedBoxes.push({ field: "phone", label: "Celular", color: "#8b5cf6", bbox: lineObj.bbox, value: phone });
-              break;
-            }
-          }
+        const matchResult = rawText.match(phonePatternRegex);
+        if (matchResult) {
+          phone = formatBrazilianPhone(matchResult[0]);
+          console.log(`[OCR-DEBUG] Celular validado por regex (linha): "${phone}"`);
+        } else if (onlyDigits.length >= 8) {
+          phone = formatBrazilianPhone(rawText);
+          console.log(`[OCR-DEBUG] Celular validado por dígitos >= 8 (linha): "${phone}"`);
+        } else {
+          rawPhoneFailureReason = `Linha com Celular encontrada, mas "${rawText}" não é número válido.`;
         }
-      }
-    }
 
-    // B: global line scan
-    if (!phone) {
-      for (let i = 0; i < linesList.length; i++) {
-        const lineObj = linesList[i];
-        if (celularLineRegex.test(lineObj.text)) {
-          rawPhoneFound = `[Fallback global linha ${i}]: "${lineObj.text}"`;
-          console.log(`[OCR-DEBUG] Celular fallback global linha ${i}: "${lineObj.text}"`);
-          const afterMatch = lineObj.text.match(celularLineRegex);
-          let target = afterMatch && afterMatch[1] ? afterMatch[1].trim() : lineObj.text;
-
-          if (!target && i + 1 < linesList.length) {
-            target = linesList[i + 1].text.trim();
-          }
-
-          const match = target.match(phonePatternRegex);
-          if (match) {
-            phone = formatBrazilianPhone(match[0]);
-            detectedBoxes.push({ field: "phone", label: "Celular", color: "#8b5cf6", bbox: lineObj.bbox, value: phone });
-            break;
-          } else {
-            const digits = target.replace(/\D/g, "");
-            if (digits.length >= 8) {
-              phone = formatBrazilianPhone(target);
-              detectedBoxes.push({ field: "phone", label: "Celular", color: "#8b5cf6", bbox: lineObj.bbox, value: phone });
-              break;
-            }
-          }
+        if (phone) {
+          detectedBoxes.push({ field: "phone", label: "Celular", color: "#3b82f6", bbox: lineObj.bbox, value: phone });
         }
+        break; // Primeira linha com âncora — não continua
       }
     }
-  }
+  })();
 
   if (!phone) {
     if (!rawPhoneFailureReason) {
-      if (idxPara === -1 && !hasWords) {
-        rawPhoneFailureReason = "Âncora 'Para' não detectada e sem dados de palavras para busca espacial.";
-      } else if (rawPhoneFound) {
-        rawPhoneFailureReason = `Texto encontrado ("${rawPhoneFound}"), mas não continha formato de telefone válido com DDD.`;
-      } else {
-        rawPhoneFailureReason = "Nenhuma palavra âncora 'Celular' (e variações) localizada na imagem.";
-      }
+      rawPhoneFailureReason = "Palavra âncora 'Celular' (e variações) não localizada na imagem.";
     }
+    phone = "não encontrado";
     console.log("[OCR-DEBUG] Celular: NÃO EXTRAÍDO. Motivo:", rawPhoneFailureReason);
   }
 
   // =========================================================================
-  // 3. DATA — Localização Espacial de Palavra (v2)
+  // 3. DATA — Linha da âncora apenas (sem fallback, sem deslocamento)
+  //
+  // Regra: localiza a palavra "Data" (e variações OCR) no OCR.
+  //        Captura SOMENTE o texto à direita na MESMA linha.
+  //        Ignora o token âncora e separadores.
+  //        Valida formato DD/MM/AAAA.
+  //        Se não encontrar → budgetDate permanece "não encontrado".
   // =========================================================================
 
-  // OCR variations for "Data" label word
+  // OCR variations for the "Data" label word (whole-word match)
   const dataAnchorRegex = /^(?:Data|DATA|Dt|Emiss[aã]o|Emissao)$/i;
+  // Line-level regex: label + separador + conteúdo na mesma linha
+  const dataLineRegex = /(?:Data|DATA|Dt|Emiss[aã]o)[:\s=]+(.*)/i;
 
   console.log("[OCR-DEBUG] === EXTRAÇÃO DATA ===");
 
-  if (hasWords) {
-    // --- Strategy 1: Spatial word search ---
-    // We look for all occurrences of "Data" and try each one
-    const allDataWords = words.filter((w) => dataAnchorRegex.test(w.text));
-    console.log(`[OCR-DEBUG] Palavras âncora 'Data' encontradas: ${allDataWords.length}`, allDataWords.map((w) => `"${w.text}" @ (${w.bbox.x0},${w.bbox.y0})`));
+  (() => {
+    // 1. Tenta via palavras com bbox (mais preciso)
+    if (hasWords) {
+      // Pode haver múltiplas ocorrências de "Data" no documento;
+      // tentamos todas em ordem e paramos na primeira com data válida.
+      const allDataAnchors = words
+        .map((w, i) => ({ w, i }))
+        .filter(({ w }) => dataAnchorRegex.test(w.text));
 
-    for (const dataAnchorWord of allDataWords) {
-      // Build a single-anchor search from this specific word
-      const anchorIdx = words.indexOf(dataAnchorWord);
-      const anchorBbox = dataAnchorWord.bbox;
-      const anchorLineIdx = dataAnchorWord.lineIdx;
-      const sameLineYCenter = (anchorBbox.y0 + anchorBbox.y1) / 2;
-      const lineHeightApprox = Math.max(12, anchorBbox.y1 - anchorBbox.y0);
+      console.log(
+        `[OCR-DEBUG] Palavras âncora 'Data' encontradas: ${allDataAnchors.length}`,
+        allDataAnchors.map(({ w }) => `"${w.text}" @ (${w.bbox.x0},${w.bbox.y0})`)
+      );
 
-      console.log(`[OCR-DEBUG] Testando âncora "Data" @ bbox`, anchorBbox);
+      for (const { w: dataAnchorWord, i: anchorIdx } of allDataAnchors) {
+        const anchorBbox = dataAnchorWord.bbox;
+        const sameLineYCenter = (anchorBbox.y0 + anchorBbox.y1) / 2;
+        const lineHeightApprox = Math.max(12, anchorBbox.y1 - anchorBbox.y0);
 
-      // Register anchor debug box
-      detectedBoxes.push({
-        field: "anchor",
-        label: "Âncora Data",
-        color: "#f59e0b",
-        bbox: anchorBbox,
-        value: dataAnchorWord.text,
-      });
+        console.log(`[OCR-DEBUG] Testando âncora "${dataAnchorWord.text}" @ bbox`, anchorBbox);
 
-      // Collect words to the right on the same line
-      const sameLine = words.filter((w, i) => {
-        if (i <= anchorIdx) return false;
-        const wCenterY = (w.bbox.y0 + w.bbox.y1) / 2;
-        const sameLineByIdx = anchorLineIdx !== -1 && w.lineIdx === anchorLineIdx;
-        const sameLineByY = Math.abs(wCenterY - sameLineYCenter) < lineHeightApprox * 0.7;
-        return (sameLineByIdx || sameLineByY) && w.bbox.x0 > anchorBbox.x0;
-      }).filter((w) => !/^[:=\-|]+$/.test(w.text.trim()));
+        // Retângulo de debug: âncora (tracejado)
+        detectedBoxes.push({ field: "anchor", label: "Âncora Data", color: "#f97316", bbox: anchorBbox, value: dataAnchorWord.text });
 
-      let candidateRaw = sameLine.map((w) => w.text).join(" ");
-      let candidateBbox: { x0: number; y0: number; x1: number; y1: number } | null = null;
-
-      if (sameLine.length > 0) {
-        candidateBbox = {
-          x0: Math.min(...sameLine.map((w) => w.bbox.x0)),
-          y0: Math.min(...sameLine.map((w) => w.bbox.y0)),
-          x1: Math.max(...sameLine.map((w) => w.bbox.x1)),
-          y1: Math.max(...sameLine.map((w) => w.bbox.y1)),
-        };
-      }
-
-      console.log(`[OCR-DEBUG] Palavras à direita na mesma linha: [${sameLine.map((w) => `"${w.text}"`).join(", ")}]`);
-      console.log(`[OCR-DEBUG] Texto bruto candidato (mesma linha): "${candidateRaw}"`);
-
-      // If empty same-line, try line below
-      if (!candidateRaw) {
-        const belowWords = words.filter((w, i) => {
-          if (i <= anchorIdx) return false;
-          const wCenterY = (w.bbox.y0 + w.bbox.y1) / 2;
-          const gap = wCenterY - sameLineYCenter;
-          return gap > lineHeightApprox * 0.3 && gap < lineHeightApprox * 3.5;
-        });
-
-        if (belowWords.length > 0) {
-          const closestY = Math.min(...belowWords.map((w) => (w.bbox.y0 + w.bbox.y1) / 2));
-          const nextLineWords = belowWords.filter((w) => {
+        // Coletar palavras à DIREITA na mesma linha (apenas mesma linha — sem linha abaixo)
+        const sameLineRight = words
+          .slice(anchorIdx + 1)
+          .filter((w) => {
             const wCenterY = (w.bbox.y0 + w.bbox.y1) / 2;
-            return Math.abs(wCenterY - closestY) < lineHeightApprox * 0.6;
-          }).filter((w) => !/^[:=\-|]+$/.test(w.text.trim()));
+            const onSameLine =
+              (dataAnchorWord.lineIdx !== -1 && w.lineIdx === dataAnchorWord.lineIdx) ||
+              Math.abs(wCenterY - sameLineYCenter) < lineHeightApprox * 0.7;
+            return onSameLine && w.bbox.x0 > anchorBbox.x0 && !/^[:=\-|]+$/.test(w.text.trim());
+          });
 
-          candidateRaw = nextLineWords.map((w) => w.text).join(" ");
-          if (nextLineWords.length > 0) {
-            candidateBbox = {
-              x0: Math.min(...nextLineWords.map((w) => w.bbox.x0)),
-              y0: Math.min(...nextLineWords.map((w) => w.bbox.y0)),
-              x1: Math.max(...nextLineWords.map((w) => w.bbox.x1)),
-              y1: Math.max(...nextLineWords.map((w) => w.bbox.y1)),
-            };
-          }
-          console.log(`[OCR-DEBUG] Fallback linha abaixo: [${nextLineWords.map((w) => `"${w.text}"`).join(", ")}] → "${candidateRaw}"`);
+        const rawText = sameLineRight.map((w) => w.text).join(" ").trim();
+
+        // Log do texto bruto encontrado na região laranja
+        console.log(`[OCR-DEBUG] [REGIÃO LARANJA] Palavras à direita: [${sameLineRight.map((w) => `"${w.text}"@(${w.bbox.x0},${w.bbox.y0})`).join(", ")}]`);
+        console.log(`[OCR-DEBUG] [REGIÃO LARANJA] Texto bruto: "${rawText}"`);
+
+        if (!rawText) {
+          console.log(`[OCR-DEBUG] Âncora "${dataAnchorWord.text}" @ (${anchorBbox.x0},${anchorBbox.y0}) sem texto à direita na MESMA linha.`);
+          continue; // Tenta próxima ocorrência de "Data"
         }
-      }
 
-      if (candidateRaw) {
-        rawDateFound = `Âncora "Data" @ (${anchorBbox.x0},${anchorBbox.y0}) → texto bruto: "${candidateRaw}"`;
+        rawDateFound = `Âncora "${dataAnchorWord.text}" @ (${anchorBbox.x0},${anchorBbox.y0}) → texto bruto: "${rawText}"`;
 
-        // Strip labels that could bleed in (e.g. "Proposta Hora Validade")
-        const cleanCandidate = candidateRaw
+        // Remove tokens contaminantes que possam sangrar do mesmo bloco visual
+        const cleanCandidate = rawText
           .replace(/(?:Proposta|N[ºo°.]|Hora|Validade|Vendedor|N[úu]mero|Emiss[aã]o)[\s:=].*$/i, "")
           .trim();
 
-        const validated = extractAndValidateDate(cleanCandidate) || extractAndValidateDate(candidateRaw);
-        console.log(`[OCR-DEBUG] Data candidato limpo: "${cleanCandidate}" → validado: "${validated}"`);
+        const validated = extractAndValidateDate(cleanCandidate) || extractAndValidateDate(rawText);
+        console.log(`[OCR-DEBUG] Candidato limpo: "${cleanCandidate}" → validado: "${validated || "(inválido)"}"`);
 
         if (validated) {
           budgetDate = validated;
-          if (candidateBbox) {
-            detectedBoxes.push({
-              field: "date",
-              label: "Data",
-              color: "#f59e0b",
-              bbox: candidateBbox,
-              value: budgetDate,
-            });
+          if (sameLineRight.length > 0) {
+            const vBbox = {
+              x0: Math.min(...sameLineRight.map((w) => w.bbox.x0)),
+              y0: Math.min(...sameLineRight.map((w) => w.bbox.y0)),
+              x1: Math.max(...sameLineRight.map((w) => w.bbox.x1)),
+              y1: Math.max(...sameLineRight.map((w) => w.bbox.y1)),
+            };
+            detectedBoxes.push({ field: "date", label: "Data", color: "#f97316", bbox: vBbox, value: budgetDate });
           }
           console.log(`[OCR-DEBUG] Data extraída com sucesso: "${budgetDate}"`);
-          break; // Found — stop iterating anchor occurrences
+          return; // Encontrou — encerra
         }
-      } else {
-        console.log(`[OCR-DEBUG] Âncora "Data" @ (${anchorBbox.x0},${anchorBbox.y0}) sem texto ao lado.`);
       }
-    }
 
-    if (!budgetDate && allDataWords.length === 0) {
-      console.log("[OCR-DEBUG] Nenhuma palavra 'Data' encontrada no array de palavras.");
-    }
-  }
-
-  // --- Strategy 2 (line-based fallback) ---
-  if (!budgetDate) {
-    console.log("[OCR-DEBUG] Data: iniciando fallback por linha...");
-
-    // A: below 'Número da Proposta'
-    const propostaAnchorRegex = /(?:N[úu]mero\s+da\s+Proposta|Numero\s+da\s+Proposta|N[ºo°.]\s+da\s+Proposta|Proposta\s+N[ºo°.]|Proposta|N[úu]m[.]?\s+Proposta|N[ºo]\s+Proposta)/i;
-    let idxProposta = -1;
-    for (let i = 0; i < linesList.length; i++) {
-      if (propostaAnchorRegex.test(linesList[i].text)) {
-        idxProposta = i;
-        break;
+      if (allDataAnchors.length > 0) {
+        rawDateFailureReason = `${allDataAnchors.length} âncora(s) 'Data' encontrada(s), mas nenhuma tinha data válida DD/MM/AAAA à direita na mesma linha.`;
+        console.log("[OCR-DEBUG]", rawDateFailureReason);
+        return;
       }
+      console.log("[OCR-DEBUG] Nenhuma palavra âncora 'Data' no array de palavras. Tentando por linha...");
     }
 
-    if (idxProposta !== -1) {
-      for (let k = idxProposta; k <= Math.min(linesList.length - 1, idxProposta + 4); k++) {
-        const lineObj = linesList[k];
-        const textLine = lineObj.text;
+    // 2. Fallback leve por linha (somente quando wordsWithBbox indisponível)
+    //    Lê SOMENTE o que está na mesma linha — sem deslocamento.
+    for (const lineObj of linesList) {
+      const m = lineObj.text.match(dataLineRegex);
+      if (m && m[1] !== undefined) {
+        const rawText = m[1].trim();
+        console.log(`[OCR-DEBUG] [REGIÃO LARANJA] Linha com âncora: "${lineObj.text}"`);
+        console.log(`[OCR-DEBUG] Texto bruto após o label: "${rawText}"`);
 
-        if (/(?:Data|DATA|Dt|Emiss[aã]o)/i.test(textLine)) {
-          rawDateFound = `[Fallback linha] Abaixo de Proposta (L${k}): "${textLine}"`;
-          console.log(`[OCR-DEBUG] Data fallback linha ${k}: "${textLine}"`);
-          const dataMatch = textLine.match(/(?:Data|DATA|Dt|Emiss[aã]o)[\s:=]*(.*)/i);
-          const candidate = dataMatch && dataMatch[1] ? dataMatch[1].trim() : textLine;
+        rawDateFound = `Linha com âncora Data: "${lineObj.text}" → texto após label: "${rawText}"`;
 
-          const cleanCandidate = candidate
-            .replace(/(?:Proposta|N[ºo°.]|Hora|Validade|Vendedor|N[úu]mero|Emiss[aã]o)[\s:=].*$/i, "")
-            .trim();
+        const cleanCandidate = rawText
+          .replace(/(?:Proposta|N[ºo°.]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
+          .trim();
 
-          const validated = extractAndValidateDate(cleanCandidate) || extractAndValidateDate(textLine);
-          if (validated) {
-            budgetDate = validated;
-            detectedBoxes.push({ field: "date", label: "Data", color: "#f59e0b", bbox: lineObj.bbox, value: budgetDate });
-            break;
-          }
+        const validated = extractAndValidateDate(cleanCandidate) || extractAndValidateDate(rawText);
+        console.log(`[OCR-DEBUG] Candidato limpo: "${cleanCandidate}" → validado: "${validated || "(inválido)"}"`);
+
+        if (validated) {
+          budgetDate = validated;
+          detectedBoxes.push({ field: "date", label: "Data", color: "#f97316", bbox: lineObj.bbox, value: budgetDate });
+          console.log(`[OCR-DEBUG] Data extraída com sucesso (linha): "${budgetDate}"`);
         } else {
-          const validated = extractAndValidateDate(textLine);
-          if (validated) {
-            rawDateFound = `[Fallback linha direta] Linha ${k}: "${textLine}"`;
-            budgetDate = validated;
-            detectedBoxes.push({ field: "date", label: "Data", color: "#f59e0b", bbox: lineObj.bbox, value: budgetDate });
-            break;
-          }
+          rawDateFailureReason = `Texto encontrado na região laranja: "${rawText}" — não é data válida DD/MM/AAAA.`;
+          console.log("[OCR-DEBUG]", rawDateFailureReason);
         }
+        break; // Primeira linha com âncora — não continua
       }
     }
-
-    // B: global first 14 lines with 'Data:' label
-    if (!budgetDate) {
-      for (let i = 0; i < Math.min(linesList.length, 14); i++) {
-        const lineObj = linesList[i];
-        if (/(?:Data|DATA)[\s:=]*/i.test(lineObj.text)) {
-          rawDateFound = `[Fallback global linha ${i}]: "${lineObj.text}"`;
-          console.log(`[OCR-DEBUG] Data fallback global linha ${i}: "${lineObj.text}"`);
-          const dataMatch = lineObj.text.match(/(?:Data|DATA|Dt|Emiss[aã]o)[\s:=]+([^\n,;]+)/i);
-          const candidate = dataMatch && dataMatch[1] ? dataMatch[1].trim() : lineObj.text;
-
-          const cleanCandidate = candidate
-            .replace(/(?:Proposta|N[ºo°.]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
-            .trim();
-
-          const validated = extractAndValidateDate(cleanCandidate) || extractAndValidateDate(lineObj.text);
-          if (validated) {
-            budgetDate = validated;
-            detectedBoxes.push({ field: "date", label: "Data", color: "#f59e0b", bbox: lineObj.bbox, value: budgetDate });
-            break;
-          }
-        }
-      }
-    }
-  }
+  })();
 
   if (!budgetDate) {
     if (!rawDateFailureReason) {
-      rawDateFailureReason = rawDateFound
-        ? `Texto encontrado ("${rawDateFound}"), mas não continha data válida em formato DD/MM/AAAA.`
-        : "Nenhuma palavra âncora 'Data' (e variações) ou rótulo localizado na imagem.";
+      rawDateFailureReason = "Palavra âncora 'Data' não localizada na imagem.";
     }
+    budgetDate = "não encontrado";
     console.log("[OCR-DEBUG] Data: NÃO EXTRAÍDA. Motivo:", rawDateFailureReason);
   }
 
