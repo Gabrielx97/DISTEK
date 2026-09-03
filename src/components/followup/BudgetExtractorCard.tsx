@@ -15,6 +15,8 @@ import {
   ChevronDown,
   ChevronUp,
   Target,
+  Terminal,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +33,7 @@ import {
   performCasaDoAcoOCR,
   parseCasaDoAcoTemplate,
   type ParsedOCRResult,
+  type RegionLogItem,
 } from "@/lib/ocr-parser";
 
 interface BudgetExtractorCardProps {
@@ -65,6 +68,10 @@ export function BudgetExtractorCard({
     budgetAmount: false,
     budgetDate: false,
   });
+
+  // Diagnostic Region Logs
+  const [regionLogs, setRegionLogs] = useState<RegionLogItem[]>([]);
+  const [showLogs, setShowLogs] = useState<boolean>(true);
 
   // Raw OCR debug text
   const [rawOcrText, setRawOcrText] = useState<string>("");
@@ -113,6 +120,7 @@ export function BudgetExtractorCard({
       setBudgetAmount(result.budgetAmount);
       setBudgetDate(result.budgetDate);
       setFieldsDetected(result.fieldsDetected);
+      setRegionLogs(result.regionLogs || []);
       setRawOcrText(result.rawText || "Nenhum texto legível foi detectado pelo OCR nesta imagem.");
 
       if (result.inferredReason) {
@@ -127,11 +135,11 @@ export function BudgetExtractorCard({
         toast.success("Casa do Aço: Todos os 4 campos extraídos com precisão!");
       } else if (detectedCount > 0) {
         toast.info(
-          `Casa do Aço: ${detectedCount} de 4 campos extraídos por ROI. Complete os demais manualmente.`
+          `Casa do Aço: ${detectedCount} de 4 campos extraídos. Veja os logs abaixo para conferir os textos lidos.`
         );
       } else {
         toast.warning(
-          "Campos não localizados nas regiões fixas. Preencha os campos manualmente."
+          "Campos não localizados nas regiões fixas. Veja os logs abaixo e preencha manualmente."
         );
       }
     } catch (err) {
@@ -163,6 +171,7 @@ export function BudgetExtractorCard({
       setBudgetAmount(result.budgetAmount);
       setBudgetDate(result.budgetDate);
       setFieldsDetected(result.fieldsDetected);
+      setRegionLogs(result.regionLogs || []);
       setRawOcrText(text);
 
       if (result.inferredReason) {
@@ -256,6 +265,7 @@ export function BudgetExtractorCard({
     setBudgetAmount("");
     setBudgetDate("");
     setRawOcrText("");
+    setRegionLogs([]);
     setFieldsDetected({
       clientName: false,
       phone: false,
@@ -318,6 +328,7 @@ export function BudgetExtractorCard({
   const returnOptions: ReturnPeriod[] = ["Amanhã", "2 dias", "3 dias", "1 semana"];
 
   const detectedFieldsCount = Object.values(fieldsDetected).filter(Boolean).length;
+  const hasEmptyFields = hasProcessed && detectedFieldsCount < 4;
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_4px_24px_rgba(0,0,0,0.03)] overflow-hidden transition-all">
@@ -339,7 +350,7 @@ export function BudgetExtractorCard({
               </div>
               <div className="flex items-center gap-1.5 text-xs text-slate-500">
                 <Target className="h-3.5 w-3.5 text-blue-600" />
-                <span>Layout Casa do Aço • Extração por Regiões (ROI)</span>
+                <span>Layout Casa do Aço • Extração por Regiões Fixas</span>
               </div>
             </div>
 
@@ -363,7 +374,7 @@ export function BudgetExtractorCard({
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex-1 min-h-[340px] flex flex-col items-center justify-center p-6 text-center ${
+            className={`relative rounded-2xl border-2 border-dashed transition-all cursor-pointer overflow-hidden flex-1 min-h-[300px] flex flex-col items-center justify-center p-6 text-center ${
               isDragging
                 ? "border-blue-500 bg-blue-50/50 scale-[0.99]"
                 : imageSrc
@@ -382,11 +393,11 @@ export function BudgetExtractorCard({
             {imageSrc ? (
               /* Image Preview & AI Scanner Overlay */
               <div className="relative w-full h-full flex flex-col items-center justify-center">
-                <div className="relative rounded-xl overflow-hidden shadow-sm max-h-[300px] w-full flex items-center justify-center bg-slate-100">
+                <div className="relative rounded-xl overflow-hidden shadow-sm max-h-[280px] w-full flex items-center justify-center bg-slate-100">
                   <img
                     src={imageSrc}
                     alt="Print do orçamento"
-                    className="w-full h-full object-contain max-h-[300px] rounded-xl"
+                    className="w-full h-full object-contain max-h-[280px] rounded-xl"
                   />
 
                   {/* AI Scanning Beam when analyzing */}
@@ -398,7 +409,7 @@ export function BudgetExtractorCard({
                       </div>
                       <div className="px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold tracking-wide flex items-center gap-2 shadow-lg">
                         <Sparkles className="h-4 w-4 text-blue-400 animate-spin" />
-                        <span>Extraindo por ROI Casa do Aço... ({analysisProgress}%)</span>
+                        <span>Lendo regiões Casa do Aço... ({analysisProgress}%)</span>
                       </div>
                     </div>
                   )}
@@ -407,7 +418,7 @@ export function BudgetExtractorCard({
                 {!isAnalyzing && (
                   <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 font-medium">
                     <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    <span>Print Casa do Aço lido • Pressione Ctrl+V para trocar</span>
+                    <span>Print Casa do Aço carregado • Pressione Ctrl+V para trocar</span>
                   </div>
                 )}
               </div>
@@ -443,7 +454,7 @@ export function BudgetExtractorCard({
                 className="text-[11px] text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1 transition-colors"
               >
                 <FileText className="h-3 w-3 text-slate-400" />
-                <span>{showRawText ? "Ocultar" : "Ver"} texto bruto reconhecido pelo OCR</span>
+                <span>{showRawText ? "Ocultar" : "Ver"} texto bruto completo da página</span>
                 {showRawText ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
               </button>
 
@@ -459,7 +470,7 @@ export function BudgetExtractorCard({
         {/* ========================================================= */}
         {/* RIGHT COLUMN: Extracted by AI & Follow-up Actions         */}
         {/* ========================================================= */}
-        <div className="lg:col-span-6 p-6 sm:p-7 flex flex-col justify-between space-y-5 bg-white">
+        <div className="lg:col-span-6 p-6 sm:p-7 flex flex-col justify-between space-y-4 bg-white">
           {/* Top Section Header */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -533,12 +544,12 @@ export function BudgetExtractorCard({
               />
             </div>
 
-            {/* Field: Telefone - Linha que começa com Celular */}
+            {/* Field: Telefone - Linha que contém Celular: */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  Telefone <span className="text-[10px] text-slate-400 font-normal">(linha Celular)</span>
+                  Telefone <span className="text-[10px] text-slate-400 font-normal">(linha Celular:)</span>
                 </Label>
                 {hasProcessed && !phone && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -588,12 +599,12 @@ export function BudgetExtractorCard({
               </div>
             </div>
 
-            {/* Field: Data do orçamento - Canto superior direito ao lado de Data */}
+            {/* Field: Data do orçamento - Quadro superior direito ao lado de Data */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                  Data do orçamento <span className="text-[10px] text-slate-400 font-normal">(ao lado de Data)</span>
+                  Data do orçamento <span className="text-[10px] text-slate-400 font-normal">(quadro superior direito)</span>
                 </Label>
                 {hasProcessed && !budgetDate && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -613,6 +624,75 @@ export function BudgetExtractorCard({
               />
             </div>
           </div>
+
+          {/* DIAGNOSTIC REGION LOGS PANEL - Prompted by user */}
+          {hasProcessed && regionLogs.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-slate-50/90 border border-slate-200/90 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-blue-600" />
+                  <span className="text-xs font-bold text-slate-800">
+                    Logs de Leitura por Região (Casa do Aço)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLogs(!showLogs)}
+                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1"
+                >
+                  <span>{showLogs ? "Ocultar logs" : "Mostrar logs"}</span>
+                  {showLogs ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+
+              {showLogs && (
+                <div className="space-y-2 pt-1">
+                  {regionLogs.map((log, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-2.5 rounded-xl border text-xs font-mono space-y-1 transition-all ${
+                        log.status === "success"
+                          ? "bg-emerald-50/50 border-emerald-200/70 text-emerald-950"
+                          : "bg-amber-50/60 border-amber-200/80 text-amber-950"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold flex items-center gap-1.5">
+                          {log.status === "success" ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                          )}
+                          {log.regionName}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                            log.status === "success"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {log.status === "success" ? "✓ Extraído" : "⚠️ Vazio / Manual"}
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-600 pl-5">
+                        <span className="text-slate-400 font-sans">Texto bruto lido: </span>
+                        <strong className="text-slate-800">"{log.rawTextFound}"</strong>
+                      </div>
+
+                      <div className="text-[11px] text-slate-700 pl-5">
+                        <span className="text-slate-400 font-sans">Valor final: </span>
+                        <strong className={log.status === "success" ? "text-emerald-700" : "text-amber-700"}>
+                          {log.extractedValue || "(vazio - preencher manualmente)"}
+                        </strong>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Section: Motivo do follow-up */}
           <div className="space-y-2 pt-1">

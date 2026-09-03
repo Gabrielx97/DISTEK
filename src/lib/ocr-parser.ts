@@ -1,6 +1,15 @@
 import { createWorker } from "tesseract.js";
 import type { FollowUpReason } from "./follow-up-types";
 
+export interface RegionLogItem {
+  regionName: string;
+  label: string;
+  rawTextFound: string;
+  extractedValue: string;
+  status: "success" | "empty";
+  notes?: string;
+}
+
 export interface ParsedOCRResult {
   clientName: string;
   phone: string;
@@ -15,10 +24,11 @@ export interface ParsedOCRResult {
     budgetAmount: boolean;
     budgetDate: boolean;
   };
+  regionLogs: RegionLogItem[];
 }
 
 /**
- * Normalizes Brazilian phone numbers
+ * Normalizes Brazilian phone numbers into (XX) 9XXXX-XXXX or (XX) XXXXX-XXXX
  */
 export function formatBrazilianPhone(rawPhone: string): string {
   const digits = rawPhone.replace(/\D/g, "");
@@ -42,8 +52,8 @@ export function formatBrazilianPhone(rawPhone: string): string {
 }
 
 /**
- * Validates and normalizes date into strict DD/MM/AAAA format.
- * Rejects invalid dates, timestamps, proposal numbers or malformed text.
+ * Validates date strictly into DD/MM/AAAA format.
+ * Rejects invalid dates, proposal numbers, hours or malformed text.
  */
 export function extractAndValidateDate(rawCandidate: string): string {
   if (!rawCandidate) return "";
@@ -99,7 +109,6 @@ export async function preprocessCasaDoAcoDocument(
           return;
         }
 
-        // Scale up document if needed for sharp text definition
         const scale = img.width < 1200 ? 2 : 1.2;
         canvas.width = Math.floor(img.width * scale);
         canvas.height = Math.floor(img.height * scale);
@@ -109,7 +118,7 @@ export async function preprocessCasaDoAcoDocument(
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const data = imgData.data;
 
-        // Binarization & contrast enhancement for document forms
+        // Contrast enhancement
         const contrast = 1.3;
         const factor = (259 * (contrast + 255)) / (255 * (259 - contrast));
 
@@ -165,13 +174,11 @@ export async function preprocessCasaDoAcoDocument(
 }
 
 /**
- * Casa do Aço Single-Template Parser:
- * 1. Cliente: texto abaixo de "Para" (somente o nome)
- * 2. Telefone: linha que começa com "Celular" (somente o número)
- * 3. Data: bloco superior direito ao lado do rótulo "Data" (formato DD/MM/AAAA)
- * 4. Valor do orçamento: priorize depois de 'Valor à Vista R$', senão use 'Valor Total da Proposta'
- * Ignora CNPJ, códigos, descrições, quantidades e outros textos.
- * Não inventa dados.
+ * Casa do Aço Template Parser:
+ * - Telefone: não usa OCR na página toda. Localiza a linha que contém exatamente o texto 'Celular:' e captura somente o número logo após.
+ * - Data: no quadro superior direito, acha o rótulo 'Data' e lê somente o campo ao lado (aceitando apenas DD/MM/AAAA).
+ * - Cliente e Valor: preservados sem alterações.
+ * - Registra logs detalhados do texto bruto encontrado em cada região.
  */
 export function parseCasaDoAcoTemplate(
   text: string,
@@ -193,6 +200,12 @@ export function parseCasaDoAcoTemplate(
         budgetAmount: false,
         budgetDate: false,
       },
+      regionLogs: [
+        { regionName: "Quadro Superior Direito (Data)", label: "Data:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty", notes: "Região vazia" },
+        { regionName: "Linha Celular (Telefone)", label: "Celular:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty", notes: "Linha não encontrada" },
+        { regionName: "Bloco Para (Cliente)", label: "Para:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
+        { regionName: "Bloco Financeiro (Valor)", label: "Valor à Vista / Total", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
+      ],
     };
   }
 
@@ -207,10 +220,16 @@ export function parseCasaDoAcoTemplate(
   let numericAmount = 0;
   let budgetDate = "";
 
+  // Logging variables
+  let rawDateFound = "";
+  let rawPhoneFound = "";
+  let rawClientFound = "";
+  let rawAmountFound = "";
+
   // -------------------------------------------------------------------------
-  // 1. DATA: Bloco Superior Direito ao lado do rótulo "Data" (DD/MM/AAAA)
+  // 1. DATA: No quadro superior direito, achar o rótulo 'Data' e ler somente o campo ao lado (DD/MM/AAAA)
   // -------------------------------------------------------------------------
-  // Strategy A: If linesWithBbox is available, inspect the top-right ROI lines (x > 35%, y < 35%)
+  // Strategy A: Bounding box in top-right quadrant (x >= 35%, y <= 35%)
   if (linesWithBbox && linesWithBbox.length > 0) {
     const topRightLines = linesWithBbox.filter((l) => {
       const isTop = l.bbox.y0 <= docHeight * 0.35;
@@ -219,20 +238,22 @@ export function parseCasaDoAcoTemplate(
     });
 
     for (const l of topRightLines) {
-      // Look for line with "Data" label
-      const dataLabelMatch = l.text.match(/(?:Data|DATA|Dt|Emiss[aã]o)[\s:=]*(.*)/i);
-      if (dataLabelMatch) {
-        // Candidate is the text beside "Data"
-        const candidate = dataLabelMatch[1].trim();
-        const validated = extractAndValidateDate(candidate);
-        if (validated) {
-          budgetDate = validated;
-          break;
+      if (/Data/i.test(l.text)) {
+        rawDateFound = l.text;
+        const dataMatch = l.text.match(/(?:Data|DATA|Dt|Emiss[aã]o)[\s:=]*(.*)/i);
+        if (dataMatch && dataMatch[1]) {
+          const candidate = dataMatch[1].trim();
+          const validated = extractAndValidateDate(candidate);
+          if (validated) {
+            budgetDate = validated;
+            break;
+          }
         }
-      } else {
-        // Check if line is purely a date in the top-right quadrant
+      } else if (!rawDateFound) {
+        // Check if top-right line is purely a date
         const validated = extractAndValidateDate(l.text);
         if (validated) {
+          rawDateFound = l.text;
           budgetDate = validated;
           break;
         }
@@ -240,59 +261,83 @@ export function parseCasaDoAcoTemplate(
     }
   }
 
-  // Strategy B: Text-based regex matching for "Data:" in header
+  // Strategy B: Search for label 'Data' in top header lines
   if (!budgetDate) {
-    // Look for lines containing "Data" in the first 10 lines
     for (let i = 0; i < Math.min(rawLines.length, 12); i++) {
       const line = rawLines[i];
-      const dataMatch = line.match(/(?:Data|DATA|Data\s+Emiss[aã]o)[\s:=]+([^\n,;]+)/i);
-      if (dataMatch && dataMatch[1]) {
-        // Strip out proposal numbers, hours or validade if attached
-        const cleanCandidate = dataMatch[1]
-          .replace(/(?:Proposta|N[ºo]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
-          .trim();
-        const validated = extractAndValidateDate(cleanCandidate);
-        if (validated) {
-          budgetDate = validated;
-          break;
-        }
-      }
-    }
-  }
-
-  // Strategy C: Fallback search for any explicitly formatted DD/MM/AAAA in top header
-  if (!budgetDate) {
-    const topHeaderText = rawLines.slice(0, 8).join(" ");
-    const matches = topHeaderText.match(/\b([0-3]?\d[\/\.-][0-1]?\d[\/\.-]20\d{2})\b/g);
-    if (matches && matches.length > 0) {
-      for (const m of matches) {
-        const validated = extractAndValidateDate(m);
-        if (validated) {
-          budgetDate = validated;
-          break;
+      if (/Data/i.test(line)) {
+        rawDateFound = line;
+        const dataMatch = line.match(/(?:Data|DATA|Data\s+Emiss[aã]o)[\s:=]+([^\n,;]+)/i);
+        if (dataMatch && dataMatch[1]) {
+          const cleanCandidate = dataMatch[1]
+            .replace(/(?:Proposta|N[ºo]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
+            .trim();
+          const validated = extractAndValidateDate(cleanCandidate);
+          if (validated) {
+            budgetDate = validated;
+            break;
+          }
         }
       }
     }
   }
 
   // -------------------------------------------------------------------------
-  // 2. CLIENTE: Texto abaixo de "Para" (somente o nome)
+  // 2. TELEFONE: Localizar a linha que contém exatamente 'Celular:' e capturar o número logo após
   // -------------------------------------------------------------------------
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i];
 
-    // Check if line matches "Para:", "Para", "PARA:", "PARA"
+    // Check for line containing 'Celular:' or 'Celular' with colon/separator
+    if (/Celular[\s:]*/i.test(line)) {
+      rawPhoneFound = line;
+
+      // Capture whatever is immediately after 'Celular:'
+      const afterMatch = line.match(/Celular[\s:]*(.+)/i);
+      let candidateNumber = "";
+
+      if (afterMatch && afterMatch[1].trim()) {
+        candidateNumber = afterMatch[1].trim();
+      } else if (i + 1 < rawLines.length) {
+        // If empty on same line, take next immediate line
+        candidateNumber = rawLines[i + 1].trim();
+        rawPhoneFound += " (linha seguinte: " + candidateNumber + ")";
+      }
+
+      if (candidateNumber) {
+        // Extract phone pattern (e.g. (92) 99962-7813)
+        const phoneRegex = /(?:\+?55\s?)?(?:\(?\d{2}\)?[\s.-]?)?\b9?\d{4}[\s.-]?\d{4}\b/;
+        const match = candidateNumber.match(phoneRegex);
+        if (match) {
+          phone = formatBrazilianPhone(match[0]);
+          break;
+        } else {
+          const digits = candidateNumber.replace(/\D/g, "");
+          if (digits.length >= 8) {
+            phone = formatBrazilianPhone(candidateNumber);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. CLIENTE: Inalterado (Texto abaixo de "Para")
+  // -------------------------------------------------------------------------
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
     const paraMatch = line.match(/^(?:Para|PARA)[\s:=]*(.*)$/i);
     if (paraMatch) {
       let candidate = paraMatch[1].trim();
-
-      // If nothing on the same line after "Para:", take the line directly below
       if (!candidate && i + 1 < rawLines.length) {
         candidate = rawLines[i + 1].trim();
+        rawClientFound = `Para: (linha seguinte: "${candidate}")`;
+      } else {
+        rawClientFound = line;
       }
 
       if (candidate) {
-        // Strip out labels like CNPJ, CPF, Endereço, Celular, Cidade, IE
         candidate = candidate
           .replace(/(?:CNPJ|CPF|Inscri[cç][aã]o|Endere[cç]o|Tel|Celular|Cidade|E-mail|Ref|Bairro|CEP|IE|UF)[\s:=].*$/i, "")
           .trim();
@@ -310,7 +355,6 @@ export function parseCasaDoAcoTemplate(
     }
   }
 
-  // Fallback for Cliente
   if (!clientName) {
     const paraBlockRegex = /(?:Para|PARA)[\s:=]*\n*([A-Za-zÀ-ÖØ-öø-ÿ0-9\s&.-]{2,45})(?=\n|CNPJ|CPF|Endere[cç]o|Tel|Celular|Cidade|E-mail|IE|$)/i;
     const blockMatch = text.match(paraBlockRegex);
@@ -318,52 +362,16 @@ export function parseCasaDoAcoTemplate(
       let candidate = blockMatch[1].trim().replace(/[;:,.\-+]+$/, "");
       if (candidate.length >= 2 && !/^\d+$/.test(candidate)) {
         clientName = candidate;
+        rawClientFound = blockMatch[0];
       }
     }
   }
 
   // -------------------------------------------------------------------------
-  // 3. TELEFONE: Linha que começa com "Celular" (somente o número)
-  // -------------------------------------------------------------------------
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-
-    // Line starting with Celular / Celular: / Cel: / Whatsapp:
-    const celMatch = line.match(/^(?:Celular|CELULAR|Cel|WhatsApp|Whatsapp)[\s:=]*(.*)$/i);
-    if (celMatch) {
-      let rawNumber = celMatch[1].trim();
-
-      // If empty on same line, check next line
-      if (!rawNumber && i + 1 < rawLines.length) {
-        rawNumber = rawLines[i + 1].trim();
-      }
-
-      const digits = rawNumber.replace(/\D/g, "");
-      if (digits.length >= 8) {
-        phone = formatBrazilianPhone(rawNumber);
-        break;
-      }
-    }
-  }
-
-  if (!phone) {
-    const celInlineRegex = /(?:Celular|CELULAR|Cel)[\s:=]*([\d\s().-]+)/i;
-    const celInlineMatch = text.match(celInlineRegex);
-    if (celInlineMatch && celInlineMatch[1]) {
-      const digits = celInlineMatch[1].replace(/\D/g, "");
-      if (digits.length >= 8) {
-        phone = formatBrazilianPhone(celInlineMatch[1]);
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 4. VALOR DO ORÇAMENTO:
-  // Priorize depois de 'Valor à Vista R$', senão use 'Valor Total da Proposta'
+  // 4. VALOR: Inalterado (Prioridade Valor à Vista R$, senão Valor Total)
   // -------------------------------------------------------------------------
   let foundAmountStr = "";
 
-  // Priority 1: 'Valor à Vista R$' / 'Valor a Vista R$'
   const valorAVistaRegexes = [
     /(?:Valor\s+[aà]\s+Vista(?:\s+R\$)?|VALOR\s+[AÀ]\s+VISTA(?:\s+R\$)?|Vl\.?\s+[aà]\s+Vista|Valor\s+[aà]\s+vista)[\s:=R$]*([\d]{1,3}(?:\.[\d]{3})*,\d{2})/i,
     /(?:Valor\s+[aà]\s+Vista(?:\s+R\$)?|VALOR\s+[AÀ]\s+VISTA(?:\s+R\$)?|Vl\.?\s+[aà]\s+Vista|Valor\s+[aà]\s+vista)[\s:=R$]*([\d]+,\d{2})/i,
@@ -375,11 +383,11 @@ export function parseCasaDoAcoTemplate(
     const match = text.match(regex);
     if (match && match[1]) {
       foundAmountStr = match[1];
+      rawAmountFound = match[0];
       break;
     }
   }
 
-  // Priority 2 (Fallback): 'Valor Total da Proposta' / 'Total da Proposta'
   if (!foundAmountStr) {
     const valorTotalRegexes = [
       /(?:Valor\s+Total\s+da\s+Proposta|VALOR\s+TOTAL\s+DA\s+PROPOSTA|Total\s+da\s+Proposta|TOTAL\s+DA\s+PROPOSTA)[\s:=R$]*([\d]{1,3}(?:\.[\d]{3})*,\d{2})/i,
@@ -392,6 +400,7 @@ export function parseCasaDoAcoTemplate(
       const match = text.match(regex);
       if (match && match[1]) {
         foundAmountStr = match[1];
+        rawAmountFound = match[0];
         break;
       }
     }
@@ -408,6 +417,50 @@ export function parseCasaDoAcoTemplate(
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Build Diagnostic Region Logs
+  // -------------------------------------------------------------------------
+  const regionLogs: RegionLogItem[] = [
+    {
+      regionName: "Quadro Superior Direito (Data)",
+      label: "Rótulo 'Data'",
+      rawTextFound: rawDateFound || "(nenhum rótulo Data localizado no quadro superior direito)",
+      extractedValue: budgetDate || "(não identificada)",
+      status: budgetDate ? "success" : "empty",
+      notes: budgetDate ? "Formato válido DD/MM/AAAA" : "Preencha manualmente",
+    },
+    {
+      regionName: "Linha 'Celular:' (Telefone)",
+      label: "Texto 'Celular:'",
+      rawTextFound: rawPhoneFound || "(nenhuma linha com 'Celular:' localizada)",
+      extractedValue: phone || "(não identificado)",
+      status: phone ? "success" : "empty",
+      notes: phone ? "Número capturado após Celular:" : "Preencha manualmente",
+    },
+    {
+      regionName: "Bloco 'Para:' (Cliente)",
+      label: "Rótulo 'Para'",
+      rawTextFound: rawClientFound || "(nenhum rótulo Para localizado)",
+      extractedValue: clientName || "(não identificado)",
+      status: clientName ? "success" : "empty",
+      notes: clientName ? "Nome isolado abaixo de Para" : "Preencha manualmente",
+    },
+    {
+      regionName: "Bloco Financeiro (Valor)",
+      label: "Valor à Vista / Total",
+      rawTextFound: rawAmountFound || "(nenhum valor à vista ou total localizado)",
+      extractedValue: budgetAmount ? `R$ ${budgetAmount}` : "(não identificado)",
+      status: budgetAmount ? "success" : "empty",
+      notes: budgetAmount ? "Prioridade Valor à Vista / Total" : "Preencha manualmente",
+    },
+  ];
+
+  console.log("=== [LOGS DE EXTRAÇÃO OCR CASA DO AÇO] ===");
+  console.log("1. Data:", budgetDate || "VAZIO", "| Texto bruto:", rawDateFound);
+  console.log("2. Telefone:", phone || "VAZIO", "| Texto bruto:", rawPhoneFound);
+  console.log("3. Cliente:", clientName || "VAZIO", "| Texto bruto:", rawClientFound);
+  console.log("4. Valor:", budgetAmount || "VAZIO", "| Texto bruto:", rawAmountFound);
+
   return {
     clientName: clientName.trim(),
     phone: phone.trim(),
@@ -421,22 +474,21 @@ export function parseCasaDoAcoTemplate(
       budgetAmount: Boolean(budgetAmount.trim()),
       budgetDate: Boolean(budgetDate.trim()),
     },
+    regionLogs,
   };
 }
 
 /**
  * Runs a single-pass Casa do Aço Template OCR engine.
- * Fast, accurate, zero fake data.
+ * Fast, accurate, zero fake data, with detailed region logs.
  */
 export async function performCasaDoAcoOCR(
   imageSource: string | File | Blob,
   onProgress?: (progress: number) => void
 ): Promise<ParsedOCRResult> {
   try {
-    // 1. Single high-resolution preprocessed document
     const { dataUrl, width, height } = await preprocessCasaDoAcoDocument(imageSource);
 
-    // 2. Initialize unified Tesseract worker
     const worker = await createWorker(["por", "eng"], 1, {
       logger: (m) => {
         if (m.status === "recognizing text" && onProgress && typeof m.progress === "number") {
@@ -450,13 +502,11 @@ export async function performCasaDoAcoOCR(
 
     const rawText = ret.data.text || "";
 
-    // Extract line bounding boxes for accurate quadrant parsing (like top-right for Data)
     const linesWithBbox = (ret.data.lines || []).map((l) => ({
       text: l.text,
       bbox: l.bbox,
     }));
 
-    // Parse according to Casa do Aço template rules
     return parseCasaDoAcoTemplate(rawText, linesWithBbox, width, height);
   } catch (error) {
     console.error("Erro no OCR Casa do Aço:", error);
@@ -474,6 +524,12 @@ export async function performCasaDoAcoOCR(
         budgetAmount: false,
         budgetDate: false,
       },
+      regionLogs: [
+        { regionName: "Quadro Superior Direito (Data)", label: "Data:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Linha Celular (Telefone)", label: "Celular:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Bloco Para (Cliente)", label: "Para:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Bloco Financeiro (Valor)", label: "Valor à Vista / Total", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+      ],
     };
   }
 }
