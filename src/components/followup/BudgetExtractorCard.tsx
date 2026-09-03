@@ -14,7 +14,7 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
-  HelpCircle,
+  Target,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,8 +28,8 @@ import {
   getRecommendedReturn,
 } from "@/lib/follow-up-types";
 import {
-  performImageOCR,
-  parseTextFromBudget,
+  performCasaDoAcoOCR,
+  parseCasaDoAcoBudget,
   type ParsedOCRResult,
 } from "@/lib/ocr-parser";
 
@@ -47,7 +47,7 @@ export function BudgetExtractorCard({
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [hasProcessed, setHasProcessed] = useState<boolean>(false);
 
-  // Extracted fields (strictly empty unless detected by OCR)
+  // Extracted fields (strictly empty unless found by OCR)
   const [clientName, setClientName] = useState<string>("");
   const [phone, setPhone] = useState<string>("");
   const [budgetAmount, setBudgetAmount] = useState<string>("");
@@ -86,7 +86,7 @@ export function BudgetExtractorCard({
     setSelectedPeriod(rec);
   };
 
-  // Real OCR processor - Zero simulated or fake values
+  // Real ROI OCR Processing - Casa do Aço Rules
   const processImageWithOCR = async (fileOrBlob: File | Blob, dataUrl?: string) => {
     if (dataUrl) {
       setImageSrc(dataUrl);
@@ -99,11 +99,11 @@ export function BudgetExtractorCard({
     }
 
     setIsAnalyzing(true);
-    setAnalysisProgress(10);
+    setAnalysisProgress(15);
     setHasProcessed(false);
 
     try {
-      const result: ParsedOCRResult = await performImageOCR(fileOrBlob, (progress) => {
+      const result: ParsedOCRResult = await performCasaDoAcoOCR(fileOrBlob, (progress) => {
         setAnalysisProgress(progress);
       });
 
@@ -124,19 +124,19 @@ export function BudgetExtractorCard({
       const detectedCount = Object.values(result.fieldsDetected).filter(Boolean).length;
 
       if (detectedCount === 4) {
-        toast.success("Todos os dados do orçamento foram extraídos pela IA!");
+        toast.success("Casa do Aço: Todos os 4 campos extraídos com precisão!");
       } else if (detectedCount > 0) {
         toast.info(
-          `IA extraiu ${detectedCount} de 4 campos. Complete os campos vazios manualmente.`
+          `Casa do Aço: ${detectedCount} de 4 campos extraídos por ROI. Complete os demais manualmente.`
         );
       } else {
         toast.warning(
-          "Não foi possível identificar os campos automaticamente. Por favor, preencha manualmente."
+          "Campos não localizados nas regiões fixas. Preencha os campos manualmente."
         );
       }
     } catch (err) {
-      console.error("Erro na leitura OCR:", err);
-      toast.error("Erro ao processar imagem. Preencha os campos manualmente.");
+      console.error("Erro na leitura OCR Casa do Aço:", err);
+      toast.error("Erro ao ler imagem. Preencha os campos manualmente.");
       setFieldsDetected({
         clientName: false,
         phone: false,
@@ -150,14 +150,14 @@ export function BudgetExtractorCard({
     }
   };
 
-  // Process text pasted directly (e.g. from WhatsApp text quote)
+  // Process text pasted directly
   const processTextFromClipboard = (text: string) => {
     setIsAnalyzing(true);
     setAnalysisProgress(50);
     setHasProcessed(false);
 
     setTimeout(() => {
-      const result = parseTextFromBudget(text);
+      const result = parseCasaDoAcoBudget(text);
       setClientName(result.clientName);
       setPhone(result.phone);
       setBudgetAmount(result.budgetAmount);
@@ -175,11 +175,11 @@ export function BudgetExtractorCard({
 
       const detectedCount = Object.values(result.fieldsDetected).filter(Boolean).length;
       if (detectedCount > 0) {
-        toast.success(`Texto analisado! ${detectedCount} de 4 campos identificados.`);
+        toast.success(`Texto processado: ${detectedCount} de 4 campos identificados.`);
       } else {
-        toast.info("Texto recebido. Preencha os campos necessários manualmente.");
+        toast.info("Texto recebido. Preencha os campos pendentes manualmente.");
       }
-    }, 300);
+    }, 250);
   };
 
   // Global & Dropzone Clipboard Paste Listener
@@ -208,12 +208,11 @@ export function BudgetExtractorCard({
         if (
           text &&
           text.trim().length > 5 &&
-          (text.includes("R$") ||
-            text.includes("Total") ||
-            text.includes("Orçamento") ||
-            text.includes("Cliente") ||
+          (text.includes("Para") ||
+            text.includes("Celular") ||
+            text.includes("Data") ||
             text.includes("Valor") ||
-            text.includes("Proposta"))
+            text.includes("R$"))
         ) {
           e.preventDefault();
           processTextFromClipboard(text);
@@ -330,15 +329,18 @@ export function BudgetExtractorCard({
           {/* Header */}
           <div className="flex items-center justify-between">
             <div className="space-y-0.5">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                Cole o print do orçamento
+              <div className="flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                  Cole o print do orçamento
+                </h2>
                 <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-600 border border-blue-200/70">
                   Ctrl+V
                 </span>
-              </h2>
-              <p className="text-xs text-slate-500">
-                Pressione Ctrl+V em qualquer lugar da tela com o print copiado
-              </p>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                <Target className="h-3.5 w-3.5 text-blue-600" />
+                <span>Layout Casa do Aço • Extração por Regiões (ROI)</span>
+              </div>
             </div>
 
             {imageSrc && (
@@ -389,14 +391,14 @@ export function BudgetExtractorCard({
 
                   {/* AI Scanning Beam when analyzing */}
                   {isAnalyzing && (
-                    <div className="absolute inset-0 bg-blue-950/50 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3">
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
+                    <div className="absolute inset-0 bg-blue-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3">
+                      <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-transparent via-blue-400 to-transparent animate-pulse" />
                       <div className="h-12 w-12 rounded-2xl bg-white/95 shadow-xl flex items-center justify-center text-blue-600 animate-spin">
                         <Loader2 className="h-7 w-7" />
                       </div>
                       <div className="px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold tracking-wide flex items-center gap-2 shadow-lg">
                         <Sparkles className="h-4 w-4 text-blue-400 animate-spin" />
-                        <span>OCR lendo texto do print... ({analysisProgress}%)</span>
+                        <span>Extraindo por ROI Casa do Aço... ({analysisProgress}%)</span>
                       </div>
                     </div>
                   )}
@@ -405,7 +407,7 @@ export function BudgetExtractorCard({
                 {!isAnalyzing && (
                   <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 font-medium">
                     <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    <span>Print capturado • Pressione Ctrl+V para trocar</span>
+                    <span>Print Casa do Aço lido • Pressione Ctrl+V para trocar</span>
                   </div>
                 )}
               </div>
@@ -506,12 +508,12 @@ export function BudgetExtractorCard({
 
           {/* Extracted Fields Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* Field: Cliente */}
+            {/* Field: Cliente - Abaixo de "Para" (somente o nome) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <User className="h-3.5 w-3.5 text-slate-400" />
-                  Cliente
+                  Cliente <span className="text-[10px] text-slate-400 font-normal">(abaixo de Para)</span>
                 </Label>
                 {hasProcessed && !clientName && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -531,12 +533,12 @@ export function BudgetExtractorCard({
               />
             </div>
 
-            {/* Field: Telefone */}
+            {/* Field: Telefone - Linha que começa com Celular */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  Telefone
+                  Telefone <span className="text-[10px] text-slate-400 font-normal">(linha Celular)</span>
                 </Label>
                 {hasProcessed && !phone && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -556,12 +558,12 @@ export function BudgetExtractorCard({
               />
             </div>
 
-            {/* Field: Valor do orçamento - ELEGANT, NORMAL SIZE, NOT GIANT */}
+            {/* Field: Valor do orçamento - Prioridade Valor à Vista R$, senão Valor Total */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <DollarSign className="h-3.5 w-3.5 text-slate-400" />
-                  Valor do orçamento
+                  Valor do orçamento <span className="text-[10px] text-slate-400 font-normal">(À Vista / Total)</span>
                 </Label>
                 {hasProcessed && !budgetAmount && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -586,12 +588,12 @@ export function BudgetExtractorCard({
               </div>
             </div>
 
-            {/* Field: Data do orçamento */}
+            {/* Field: Data do orçamento - Canto superior direito ao lado de Data */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                   <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                  Data do orçamento
+                  Data do orçamento <span className="text-[10px] text-slate-400 font-normal">(ao lado de Data)</span>
                 </Label>
                 {hasProcessed && !budgetDate && (
                   <span className="text-[10px] text-amber-600 font-medium">
