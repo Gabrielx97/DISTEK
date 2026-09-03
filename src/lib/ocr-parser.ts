@@ -10,6 +10,14 @@ export interface RegionLogItem {
   notes?: string;
 }
 
+export interface DetectedBoundingBox {
+  field: "client" | "phone" | "date" | "budget";
+  label: string;
+  color: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  value: string;
+}
+
 export interface ParsedOCRResult {
   clientName: string;
   phone: string;
@@ -25,6 +33,8 @@ export interface ParsedOCRResult {
     budgetDate: boolean;
   };
   regionLogs: RegionLogItem[];
+  detectedBoxes: DetectedBoundingBox[];
+  debugImageUrl?: string;
 }
 
 /**
@@ -86,12 +96,93 @@ export function extractAndValidateDate(rawCandidate: string): string {
 }
 
 /**
+ * Draws colored bounding box rectangles and labels over the original image for visual debugging.
+ */
+export async function drawDebugBoundingBoxes(
+  imageSource: string | File | Blob,
+  boxes: DetectedBoundingBox[]
+): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+
+    const draw = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource));
+          return;
+        }
+
+        canvas.width = img.width;
+        canvas.height = img.height;
+
+        // Draw base image
+        ctx.drawImage(img, 0, 0);
+
+        // Draw each detected region with color and tag
+        for (const b of boxes) {
+          const { x0, y0, x1, y1 } = b.bbox;
+          const width = Math.max(20, x1 - x0);
+          const height = Math.max(15, y1 - y0);
+
+          // Fill with semi-transparent color
+          ctx.fillStyle = b.color + "22"; // 13% opacity
+          ctx.fillRect(x0, y0, width, height);
+
+          // Draw stroke border
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = b.color;
+          ctx.strokeRect(x0, y0, width, height);
+
+          // Draw badge tag with label & value
+          ctx.font = "bold 13px sans-serif";
+          const tagText = `${b.label}: ${b.value || "detectado"}`;
+          const textMetrics = ctx.measureText(tagText);
+          const tagWidth = textMetrics.width + 12;
+          const tagHeight = 22;
+
+          const tagY = Math.max(0, y0 - tagHeight);
+
+          // Badge background
+          ctx.fillStyle = b.color;
+          ctx.fillRect(x0, tagY, tagWidth, tagHeight);
+
+          // Badge text
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(tagText, x0 + 6, tagY + 16);
+        }
+
+        resolve(canvas.toDataURL("image/png"));
+      } catch {
+        resolve(typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource));
+      }
+    };
+
+    if (typeof imageSource === "string") {
+      img.src = imageSource;
+      if (img.complete) draw();
+      else {
+        img.onload = draw;
+        img.onerror = () => resolve(imageSource);
+      }
+    } else {
+      const url = URL.createObjectURL(imageSource);
+      img.src = url;
+      img.onload = draw;
+      img.onerror = () => resolve(url);
+    }
+  });
+}
+
+/**
  * Prepares image for Casa do Aço template OCR
  * using high-contrast adaptive scaling on HTML5 Canvas.
  */
 export async function preprocessCasaDoAcoDocument(
   imageSource: string | File | Blob
-): Promise<{ dataUrl: string; width: number; height: number }> {
+): Promise<{ dataUrl: string; width: number; height: number; rawUrl: string }> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -100,11 +191,14 @@ export async function preprocessCasaDoAcoDocument(
       try {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
+        const rawUrl = typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource);
+
         if (!ctx) {
           resolve({
-            dataUrl: typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource),
+            dataUrl: rawUrl,
             width: img.width,
             height: img.height,
+            rawUrl,
           });
           return;
         }
@@ -137,12 +231,15 @@ export async function preprocessCasaDoAcoDocument(
           dataUrl: canvas.toDataURL("image/png"),
           width: canvas.width,
           height: canvas.height,
+          rawUrl,
         });
       } catch {
+        const rawUrl = typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource);
         resolve({
-          dataUrl: typeof imageSource === "string" ? imageSource : URL.createObjectURL(imageSource),
+          dataUrl: rawUrl,
           width: img.width || 1000,
           height: img.height || 1000,
+          rawUrl,
         });
       }
     };
@@ -157,6 +254,7 @@ export async function preprocessCasaDoAcoDocument(
             dataUrl: imageSource,
             width: 1000,
             height: 1000,
+            rawUrl: imageSource,
           });
       }
     } else {
@@ -168,23 +266,22 @@ export async function preprocessCasaDoAcoDocument(
           dataUrl: url,
           width: 1000,
           height: 1000,
+          rawUrl: url,
         });
     }
   });
 }
 
 /**
- * Casa do Aço Template Parser:
- * - Telefone: não usa OCR na página toda. Localiza a linha que contém exatamente o texto 'Celular:' e captura somente o número logo após.
- * - Data: no quadro superior direito, acha o rótulo 'Data' e lê somente o campo ao lado (aceitando apenas DD/MM/AAAA).
- * - Cliente e Valor: preservados sem alterações.
- * - Registra logs detalhados do texto bruto encontrado em cada região.
+ * Casa do Aço Anchor-Based Relative Template Parser:
+ * 1. Cliente & Telefone: Localiza texto 'Para', pega cliente e captura telefone logo abaixo na mesma região.
+ * 2. Data: Localiza texto 'Número da Proposta' e pega a caixa de 'Data' logo abaixo (apenas DD/MM/AAAA).
+ * 3. Valor: Inalterado (Prioridade Valor à Vista R$, senão Valor Total da Proposta).
+ * 4. Bounding boxes para conferência visual colorida no modo de depuração.
  */
 export function parseCasaDoAcoTemplate(
   text: string,
-  linesWithBbox?: Array<{ text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }>,
-  docWidth: number = 1000,
-  docHeight: number = 1000
+  linesWithBbox?: Array<{ text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }>
 ): ParsedOCRResult {
   if (!text || text.trim().length === 0) {
     return {
@@ -201,18 +298,18 @@ export function parseCasaDoAcoTemplate(
         budgetDate: false,
       },
       regionLogs: [
-        { regionName: "Quadro Superior Direito (Data)", label: "Data:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty", notes: "Região vazia" },
-        { regionName: "Linha Celular (Telefone)", label: "Celular:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty", notes: "Linha não encontrada" },
-        { regionName: "Bloco Para (Cliente)", label: "Para:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Número da Proposta' -> Caixa de Data", label: "Data:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Para' -> Telefone logo abaixo", label: "Celular:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Para' -> Nome do Cliente", label: "Para:", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
         { regionName: "Bloco Financeiro (Valor)", label: "Valor à Vista / Total", rawTextFound: "(nenhum texto lido)", extractedValue: "", status: "empty" },
       ],
+      detectedBoxes: [],
     };
   }
 
-  const rawLines = text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+  const linesList = linesWithBbox && linesWithBbox.length > 0
+    ? linesWithBbox
+    : text.split("\n").map((t) => ({ text: t.trim(), bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } })).filter((l) => l.text.length > 0);
 
   let clientName = "";
   let phone = "";
@@ -220,54 +317,188 @@ export function parseCasaDoAcoTemplate(
   let numericAmount = 0;
   let budgetDate = "";
 
-  // Logging variables
+  const detectedBoxes: DetectedBoundingBox[] = [];
+
   let rawDateFound = "";
   let rawPhoneFound = "";
   let rawClientFound = "";
   let rawAmountFound = "";
 
   // -------------------------------------------------------------------------
-  // 1. DATA: No quadro superior direito, achar o rótulo 'Data' e ler somente o campo ao lado (DD/MM/AAAA)
+  // 1. ÂNCOra 'Para': CLIENTE e TELEFONE (Logo abaixo na mesma região)
   // -------------------------------------------------------------------------
-  // Strategy A: Bounding box in top-right quadrant (x >= 35%, y <= 35%)
-  if (linesWithBbox && linesWithBbox.length > 0) {
-    const topRightLines = linesWithBbox.filter((l) => {
-      const isTop = l.bbox.y0 <= docHeight * 0.35;
-      const isRight = l.bbox.x0 >= docWidth * 0.35;
-      return isTop && isRight;
-    });
+  let idxPara = -1;
+  for (let i = 0; i < linesList.length; i++) {
+    if (/^(?:Para|PARA)[\s:=]*/i.test(linesList[i].text)) {
+      idxPara = i;
+      break;
+    }
+  }
 
-    for (const l of topRightLines) {
-      if (/Data/i.test(l.text)) {
-        rawDateFound = l.text;
-        const dataMatch = l.text.match(/(?:Data|DATA|Dt|Emiss[aã]o)[\s:=]*(.*)/i);
-        if (dataMatch && dataMatch[1]) {
-          const candidate = dataMatch[1].trim();
-          const validated = extractAndValidateDate(candidate);
-          if (validated) {
-            budgetDate = validated;
+  if (idxPara !== -1) {
+    const paraLine = linesList[idxPara];
+    const paraMatch = paraLine.text.match(/^(?:Para|PARA)[\s:=]*(.*)$/i);
+    let candidateName = paraMatch && paraMatch[1] ? paraMatch[1].trim() : "";
+    let clientBbox = paraLine.bbox;
+
+    // If name is on line immediately below 'Para'
+    if (!candidateName && idxPara + 1 < linesList.length) {
+      candidateName = linesList[idxPara + 1].text.trim();
+      clientBbox = linesList[idxPara + 1].bbox;
+      rawClientFound = `Para: (linha abaixo: "${candidateName}")`;
+    } else {
+      rawClientFound = paraLine.text;
+    }
+
+    if (candidateName) {
+      candidateName = candidateName
+        .replace(/(?:CNPJ|CPF|Inscri[cç][aã]o|Endere[cç]o|Tel|Celular|Cidade|E-mail|Ref|Bairro|CEP|IE|UF)[\s:=].*$/i, "")
+        .trim()
+        .replace(/[;:,.\-+]+$/, "")
+        .trim();
+
+      if (candidateName.length >= 2 && !/^\d+$/.test(candidateName)) {
+        clientName = candidateName;
+        detectedBoxes.push({
+          field: "client",
+          label: "Cliente",
+          color: "#3b82f6", // Blue
+          bbox: clientBbox,
+          value: clientName,
+        });
+      }
+    }
+
+    // TELEFONE: Na mesma região logo abaixo de 'Para' (linhas idxPara + 1 até idxPara + 6)
+    for (let j = idxPara + 1; j <= Math.min(linesList.length - 1, idxPara + 6); j++) {
+      const lineObj = linesList[j];
+      const textLine = lineObj.text;
+
+      // Look for Celular:, Telefone:, or phone number in this customer block
+      if (/Celular|Telefone|Cel|WhatsApp|Fone/i.test(textLine) || /(?:\(?\d{2}\)?\s?)?9?\d{4}[\s.-]?\d{4}/.test(textLine)) {
+        rawPhoneFound = `Abaixo de Para (Linha ${j}): "${textLine}"`;
+
+        const afterCel = textLine.match(/(?:Celular|Telefone|Cel|WhatsApp|Fone)[\s:=]*(.*)/i);
+        const searchTarget = afterCel && afterCel[1] ? afterCel[1] : textLine;
+
+        const phoneRegex = /(?:\+?55\s?)?(?:\(?\d{2}\)?[\s.-]?)?\b9?\d{4}[\s.-]?\d{4}\b/;
+        const match = searchTarget.match(phoneRegex);
+
+        if (match) {
+          phone = formatBrazilianPhone(match[0]);
+          detectedBoxes.push({
+            field: "phone",
+            label: "Telefone",
+            color: "#8b5cf6", // Purple
+            bbox: lineObj.bbox,
+            value: phone,
+          });
+          break;
+        } else {
+          const digits = searchTarget.replace(/\D/g, "");
+          if (digits.length >= 8) {
+            phone = formatBrazilianPhone(searchTarget);
+            detectedBoxes.push({
+              field: "phone",
+              label: "Telefone",
+              color: "#8b5cf6", // Purple
+              bbox: lineObj.bbox,
+              value: phone,
+            });
             break;
           }
         }
-      } else if (!rawDateFound) {
-        // Check if top-right line is purely a date
-        const validated = extractAndValidateDate(l.text);
-        if (validated) {
-          rawDateFound = l.text;
-          budgetDate = validated;
+      }
+    }
+  }
+
+  // Fallback for phone if 'Para' was missed: find line with Celular:
+  if (!phone) {
+    for (let i = 0; i < linesList.length; i++) {
+      const lineObj = linesList[i];
+      if (/Celular/i.test(lineObj.text)) {
+        rawPhoneFound = lineObj.text;
+        const afterMatch = lineObj.text.match(/Celular[\s:=]*(.+)/i);
+        const target = afterMatch && afterMatch[1] ? afterMatch[1] : lineObj.text;
+        const match = target.match(/(?:\(?\d{2}\)?[\s.-]?)?\b9?\d{4}[\s.-]?\d{4}\b/);
+        if (match) {
+          phone = formatBrazilianPhone(match[0]);
+          detectedBoxes.push({
+            field: "phone",
+            label: "Telefone",
+            color: "#8b5cf6",
+            bbox: lineObj.bbox,
+            value: phone,
+          });
           break;
         }
       }
     }
   }
 
-  // Strategy B: Search for label 'Data' in top header lines
+  // -------------------------------------------------------------------------
+  // 2. ÂNCOra 'Número da Proposta': DATA (Caixa de Data logo abaixo/ao lado)
+  // -------------------------------------------------------------------------
+  let idxProposta = -1;
+  for (let i = 0; i < linesList.length; i++) {
+    if (/N[úu]mero\s+da\s+Proposta|N[ºo]\s+da\s+Proposta|Proposta\s+N[ºo]|Proposta/i.test(linesList[i].text)) {
+      idxProposta = i;
+      break;
+    }
+  }
+
+  // Check lines immediately around 'Número da Proposta' (idxProposta to idxProposta + 4)
+  if (idxProposta !== -1) {
+    for (let k = idxProposta; k <= Math.min(linesList.length - 1, idxProposta + 4); k++) {
+      const lineObj = linesList[k];
+      const textLine = lineObj.text;
+
+      if (/Data/i.test(textLine)) {
+        rawDateFound = `Abaixo de Proposta (Linha ${k}): "${textLine}"`;
+        const dataMatch = textLine.match(/Data[\s:=]*(.*)/i);
+        if (dataMatch && dataMatch[1]) {
+          const candidate = dataMatch[1]
+            .replace(/(?:Proposta|N[ºo]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
+            .trim();
+          const validated = extractAndValidateDate(candidate);
+          if (validated) {
+            budgetDate = validated;
+            detectedBoxes.push({
+              field: "date",
+              label: "Data",
+              color: "#f59e0b", // Amber
+              bbox: lineObj.bbox,
+              value: budgetDate,
+            });
+            break;
+          }
+        }
+      } else {
+        // Line directly below Número da Proposta might be purely the date DD/MM/AAAA
+        const validated = extractAndValidateDate(textLine);
+        if (validated) {
+          rawDateFound = `Linha abaixo de Proposta: "${textLine}"`;
+          budgetDate = validated;
+          detectedBoxes.push({
+            field: "date",
+            label: "Data",
+            color: "#f59e0b",
+            bbox: lineObj.bbox,
+            value: budgetDate,
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  // Fallback for Data if 'Número da Proposta' was not found: search line containing 'Data'
   if (!budgetDate) {
-    for (let i = 0; i < Math.min(rawLines.length, 12); i++) {
-      const line = rawLines[i];
-      if (/Data/i.test(line)) {
-        rawDateFound = line;
-        const dataMatch = line.match(/(?:Data|DATA|Data\s+Emiss[aã]o)[\s:=]+([^\n,;]+)/i);
+    for (let i = 0; i < Math.min(linesList.length, 15); i++) {
+      const lineObj = linesList[i];
+      if (/Data/i.test(lineObj.text)) {
+        rawDateFound = `Linha com Data: "${lineObj.text}"`;
+        const dataMatch = lineObj.text.match(/Data[\s:=]+([^\n,;]+)/i);
         if (dataMatch && dataMatch[1]) {
           const cleanCandidate = dataMatch[1]
             .replace(/(?:Proposta|N[ºo]|Hora|Validade|Vendedor|N[úu]mero)[\s:=].*$/i, "")
@@ -275,6 +506,13 @@ export function parseCasaDoAcoTemplate(
           const validated = extractAndValidateDate(cleanCandidate);
           if (validated) {
             budgetDate = validated;
+            detectedBoxes.push({
+              field: "date",
+              label: "Data",
+              color: "#f59e0b",
+              bbox: lineObj.bbox,
+              value: budgetDate,
+            });
             break;
           }
         }
@@ -283,94 +521,10 @@ export function parseCasaDoAcoTemplate(
   }
 
   // -------------------------------------------------------------------------
-  // 2. TELEFONE: Localizar a linha que contém exatamente 'Celular:' e capturar o número logo após
-  // -------------------------------------------------------------------------
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-
-    // Check for line containing 'Celular:' or 'Celular' with colon/separator
-    if (/Celular[\s:]*/i.test(line)) {
-      rawPhoneFound = line;
-
-      // Capture whatever is immediately after 'Celular:'
-      const afterMatch = line.match(/Celular[\s:]*(.+)/i);
-      let candidateNumber = "";
-
-      if (afterMatch && afterMatch[1].trim()) {
-        candidateNumber = afterMatch[1].trim();
-      } else if (i + 1 < rawLines.length) {
-        // If empty on same line, take next immediate line
-        candidateNumber = rawLines[i + 1].trim();
-        rawPhoneFound += " (linha seguinte: " + candidateNumber + ")";
-      }
-
-      if (candidateNumber) {
-        // Extract phone pattern (e.g. (92) 99962-7813)
-        const phoneRegex = /(?:\+?55\s?)?(?:\(?\d{2}\)?[\s.-]?)?\b9?\d{4}[\s.-]?\d{4}\b/;
-        const match = candidateNumber.match(phoneRegex);
-        if (match) {
-          phone = formatBrazilianPhone(match[0]);
-          break;
-        } else {
-          const digits = candidateNumber.replace(/\D/g, "");
-          if (digits.length >= 8) {
-            phone = formatBrazilianPhone(candidateNumber);
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 3. CLIENTE: Inalterado (Texto abaixo de "Para")
-  // -------------------------------------------------------------------------
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    const paraMatch = line.match(/^(?:Para|PARA)[\s:=]*(.*)$/i);
-    if (paraMatch) {
-      let candidate = paraMatch[1].trim();
-      if (!candidate && i + 1 < rawLines.length) {
-        candidate = rawLines[i + 1].trim();
-        rawClientFound = `Para: (linha seguinte: "${candidate}")`;
-      } else {
-        rawClientFound = line;
-      }
-
-      if (candidate) {
-        candidate = candidate
-          .replace(/(?:CNPJ|CPF|Inscri[cç][aã]o|Endere[cç]o|Tel|Celular|Cidade|E-mail|Ref|Bairro|CEP|IE|UF)[\s:=].*$/i, "")
-          .trim();
-        candidate = candidate.replace(/[;:,.\-+]+$/, "").trim();
-
-        if (
-          candidate.length >= 2 &&
-          !/^\d+$/.test(candidate) &&
-          !/^(?:CNPJ|CPF|DATA|ORÇAMENTO|PROPOSTA)/i.test(candidate)
-        ) {
-          clientName = candidate;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!clientName) {
-    const paraBlockRegex = /(?:Para|PARA)[\s:=]*\n*([A-Za-zÀ-ÖØ-öø-ÿ0-9\s&.-]{2,45})(?=\n|CNPJ|CPF|Endere[cç]o|Tel|Celular|Cidade|E-mail|IE|$)/i;
-    const blockMatch = text.match(paraBlockRegex);
-    if (blockMatch && blockMatch[1]) {
-      let candidate = blockMatch[1].trim().replace(/[;:,.\-+]+$/, "");
-      if (candidate.length >= 2 && !/^\d+$/.test(candidate)) {
-        clientName = candidate;
-        rawClientFound = blockMatch[0];
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // 4. VALOR: Inalterado (Prioridade Valor à Vista R$, senão Valor Total)
+  // 3. VALOR DO ORÇAMENTO: Inalterado (Prioridade Valor à Vista R$, senão Valor Total)
   // -------------------------------------------------------------------------
   let foundAmountStr = "";
+  let amountBbox = { x0: 0, y0: 0, x1: 0, y1: 0 };
 
   const valorAVistaRegexes = [
     /(?:Valor\s+[aà]\s+Vista(?:\s+R\$)?|VALOR\s+[AÀ]\s+VISTA(?:\s+R\$)?|Vl\.?\s+[aà]\s+Vista|Valor\s+[aà]\s+vista)[\s:=R$]*([\d]{1,3}(?:\.[\d]{3})*,\d{2})/i,
@@ -379,13 +533,17 @@ export function parseCasaDoAcoTemplate(
     /(?:[ÀA]\s+Vista|a\s+vista)[\s:=R$]*([\d]{1,3}(?:\.[\d]{3})*,\d{2})/i,
   ];
 
-  for (const regex of valorAVistaRegexes) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      foundAmountStr = match[1];
-      rawAmountFound = match[0];
-      break;
+  for (const lineObj of linesList) {
+    for (const regex of valorAVistaRegexes) {
+      const match = lineObj.text.match(regex);
+      if (match && match[1]) {
+        foundAmountStr = match[1];
+        rawAmountFound = lineObj.text;
+        amountBbox = lineObj.bbox;
+        break;
+      }
     }
+    if (foundAmountStr) break;
   }
 
   if (!foundAmountStr) {
@@ -396,13 +554,17 @@ export function parseCasaDoAcoTemplate(
       /(?:Valor\s+Total|VALOR\s+TOTAL|Total\s+Geral|TOTAL\s+GERAL|Valor\s+Geral)[\s:=R$]*([\d]+,\d{2})/i,
     ];
 
-    for (const regex of valorTotalRegexes) {
-      const match = text.match(regex);
-      if (match && match[1]) {
-        foundAmountStr = match[1];
-        rawAmountFound = match[0];
-        break;
+    for (const lineObj of linesList) {
+      for (const regex of valorTotalRegexes) {
+        const match = lineObj.text.match(regex);
+        if (match && match[1]) {
+          foundAmountStr = match[1];
+          rawAmountFound = lineObj.text;
+          amountBbox = lineObj.bbox;
+          break;
+        }
       }
+      if (foundAmountStr) break;
     }
   }
 
@@ -414,36 +576,42 @@ export function parseCasaDoAcoTemplate(
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       });
+
+      detectedBoxes.push({
+        field: "budget",
+        label: "Valor",
+        color: "#10b981", // Emerald
+        bbox: amountBbox,
+        value: `R$ ${budgetAmount}`,
+      });
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Build Diagnostic Region Logs
-  // -------------------------------------------------------------------------
+  // Diagnostic Region Logs
   const regionLogs: RegionLogItem[] = [
     {
-      regionName: "Quadro Superior Direito (Data)",
+      regionName: "Âncora 'Número da Proposta' -> Caixa de Data",
       label: "Rótulo 'Data'",
-      rawTextFound: rawDateFound || "(nenhum rótulo Data localizado no quadro superior direito)",
+      rawTextFound: rawDateFound || "(âncora 'Número da Proposta' ou 'Data' não localizada)",
       extractedValue: budgetDate || "(não identificada)",
       status: budgetDate ? "success" : "empty",
-      notes: budgetDate ? "Formato válido DD/MM/AAAA" : "Preencha manualmente",
+      notes: budgetDate ? "Data válida DD/MM/AAAA" : "Preencha manualmente",
     },
     {
-      regionName: "Linha 'Celular:' (Telefone)",
-      label: "Texto 'Celular:'",
-      rawTextFound: rawPhoneFound || "(nenhuma linha com 'Celular:' localizada)",
+      regionName: "Âncora 'Para' -> Linha de Telefone",
+      label: "Linha 'Celular:' / Telefone",
+      rawTextFound: rawPhoneFound || "(nenhum telefone encontrado abaixo de 'Para')",
       extractedValue: phone || "(não identificado)",
       status: phone ? "success" : "empty",
-      notes: phone ? "Número capturado após Celular:" : "Preencha manualmente",
+      notes: phone ? "Número capturado abaixo de 'Para'" : "Preencha manualmente",
     },
     {
-      regionName: "Bloco 'Para:' (Cliente)",
-      label: "Rótulo 'Para'",
-      rawTextFound: rawClientFound || "(nenhum rótulo Para localizado)",
+      regionName: "Âncora 'Para' -> Nome do Cliente",
+      label: "Rótulo 'Para:'",
+      rawTextFound: rawClientFound || "(nenhum rótulo 'Para' localizado)",
       extractedValue: clientName || "(não identificado)",
       status: clientName ? "success" : "empty",
-      notes: clientName ? "Nome isolado abaixo de Para" : "Preencha manualmente",
+      notes: clientName ? "Nome isolado após 'Para'" : "Preencha manualmente",
     },
     {
       regionName: "Bloco Financeiro (Valor)",
@@ -455,11 +623,11 @@ export function parseCasaDoAcoTemplate(
     },
   ];
 
-  console.log("=== [LOGS DE EXTRAÇÃO OCR CASA DO AÇO] ===");
-  console.log("1. Data:", budgetDate || "VAZIO", "| Texto bruto:", rawDateFound);
-  console.log("2. Telefone:", phone || "VAZIO", "| Texto bruto:", rawPhoneFound);
-  console.log("3. Cliente:", clientName || "VAZIO", "| Texto bruto:", rawClientFound);
-  console.log("4. Valor:", budgetAmount || "VAZIO", "| Texto bruto:", rawAmountFound);
+  console.log("=== [LOGS DE EXTRAÇÃO POR ÂNCORA CASA DO AÇO] ===");
+  console.log("1. Cliente (Âncora 'Para'):", clientName || "VAZIO", "| Log:", rawClientFound);
+  console.log("2. Telefone (Abaixo de 'Para'):", phone || "VAZIO", "| Log:", rawPhoneFound);
+  console.log("3. Data (Abaixo de 'Número da Proposta'):", budgetDate || "VAZIO", "| Log:", rawDateFound);
+  console.log("4. Valor (Financeiro):", budgetAmount || "VAZIO", "| Log:", rawAmountFound);
 
   return {
     clientName: clientName.trim(),
@@ -475,19 +643,19 @@ export function parseCasaDoAcoTemplate(
       budgetDate: Boolean(budgetDate.trim()),
     },
     regionLogs,
+    detectedBoxes,
   };
 }
 
 /**
- * Runs a single-pass Casa do Aço Template OCR engine.
- * Fast, accurate, zero fake data, with detailed region logs.
+ * Runs single-pass Casa do Aço Anchor OCR + generates visual debug overlays.
  */
 export async function performCasaDoAcoOCR(
   imageSource: string | File | Blob,
   onProgress?: (progress: number) => void
 ): Promise<ParsedOCRResult> {
   try {
-    const { dataUrl, width, height } = await preprocessCasaDoAcoDocument(imageSource);
+    const { dataUrl, rawUrl } = await preprocessCasaDoAcoDocument(imageSource);
 
     const worker = await createWorker(["por", "eng"], 1, {
       logger: (m) => {
@@ -507,7 +675,18 @@ export async function performCasaDoAcoOCR(
       bbox: l.bbox,
     }));
 
-    return parseCasaDoAcoTemplate(rawText, linesWithBbox, width, height);
+    const result = parseCasaDoAcoTemplate(rawText, linesWithBbox);
+
+    // Generate debug image with color-coded bounding boxes drawn over it
+    if (result.detectedBoxes.length > 0) {
+      try {
+        result.debugImageUrl = await drawDebugBoundingBoxes(rawUrl, result.detectedBoxes);
+      } catch (drawErr) {
+        console.warn("Erro ao gerar imagem de debug:", drawErr);
+      }
+    }
+
+    return result;
   } catch (error) {
     console.error("Erro no OCR Casa do Aço:", error);
 
@@ -525,11 +704,12 @@ export async function performCasaDoAcoOCR(
         budgetDate: false,
       },
       regionLogs: [
-        { regionName: "Quadro Superior Direito (Data)", label: "Data:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
-        { regionName: "Linha Celular (Telefone)", label: "Celular:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
-        { regionName: "Bloco Para (Cliente)", label: "Para:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Número da Proposta' -> Caixa de Data", label: "Data:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Para' -> Telefone logo abaixo", label: "Celular:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
+        { regionName: "Âncora 'Para' -> Nome do Cliente", label: "Para:", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
         { regionName: "Bloco Financeiro (Valor)", label: "Valor à Vista / Total", rawTextFound: "Erro no processamento da imagem", extractedValue: "", status: "empty" },
       ],
+      detectedBoxes: [],
     };
   }
 }

@@ -17,6 +17,8 @@ import {
   Target,
   Terminal,
   AlertTriangle,
+  Eye,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +36,7 @@ import {
   parseCasaDoAcoTemplate,
   type ParsedOCRResult,
   type RegionLogItem,
+  type DetectedBoundingBox,
 } from "@/lib/ocr-parser";
 
 interface BudgetExtractorCardProps {
@@ -45,6 +48,9 @@ export function BudgetExtractorCard({
 }: BudgetExtractorCardProps) {
   // State for image pasting & AI OCR analysis
   const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [debugImageSrc, setDebugImageSrc] = useState<string | null>(null);
+  const [showDebugOverlay, setShowDebugOverlay] = useState<boolean>(true);
+
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisProgress, setAnalysisProgress] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -69,8 +75,9 @@ export function BudgetExtractorCard({
     budgetDate: false,
   });
 
-  // Diagnostic Region Logs
+  // Diagnostic Region Logs & Bounding Boxes
   const [regionLogs, setRegionLogs] = useState<RegionLogItem[]>([]);
+  const [detectedBoxes, setDetectedBoxes] = useState<DetectedBoundingBox[]>([]);
   const [showLogs, setShowLogs] = useState<boolean>(true);
 
   // Raw OCR debug text
@@ -93,7 +100,7 @@ export function BudgetExtractorCard({
     setSelectedPeriod(rec);
   };
 
-  // Real ROI OCR Processing - Casa do Aço Rules
+  // Real ROI OCR Processing - Casa do Aço Anchor-Based Rules
   const processImageWithOCR = async (fileOrBlob: File | Blob, dataUrl?: string) => {
     if (dataUrl) {
       setImageSrc(dataUrl);
@@ -108,6 +115,7 @@ export function BudgetExtractorCard({
     setIsAnalyzing(true);
     setAnalysisProgress(15);
     setHasProcessed(false);
+    setDebugImageSrc(null);
 
     try {
       const result: ParsedOCRResult = await performCasaDoAcoOCR(fileOrBlob, (progress) => {
@@ -121,6 +129,10 @@ export function BudgetExtractorCard({
       setBudgetDate(result.budgetDate);
       setFieldsDetected(result.fieldsDetected);
       setRegionLogs(result.regionLogs || []);
+      setDetectedBoxes(result.detectedBoxes || []);
+      if (result.debugImageUrl) {
+        setDebugImageSrc(result.debugImageUrl);
+      }
       setRawOcrText(result.rawText || "Nenhum texto legível foi detectado pelo OCR nesta imagem.");
 
       if (result.inferredReason) {
@@ -132,14 +144,14 @@ export function BudgetExtractorCard({
       const detectedCount = Object.values(result.fieldsDetected).filter(Boolean).length;
 
       if (detectedCount === 4) {
-        toast.success("Casa do Aço: Todos os 4 campos extraídos com precisão!");
+        toast.success("Casa do Aço: Todos os 4 campos extraídos por âncoras!");
       } else if (detectedCount > 0) {
         toast.info(
-          `Casa do Aço: ${detectedCount} de 4 campos extraídos. Veja os logs abaixo para conferir os textos lidos.`
+          `Casa do Aço: ${detectedCount} de 4 campos extraídos. Veja os retângulos e logs abaixo.`
         );
       } else {
         toast.warning(
-          "Campos não localizados nas regiões fixas. Veja os logs abaixo e preencha manualmente."
+          "Campos não localizados nas âncoras relativas. Veja os logs abaixo e preencha manualmente."
         );
       }
     } catch (err) {
@@ -172,6 +184,7 @@ export function BudgetExtractorCard({
       setBudgetDate(result.budgetDate);
       setFieldsDetected(result.fieldsDetected);
       setRegionLogs(result.regionLogs || []);
+      setDetectedBoxes(result.detectedBoxes || []);
       setRawOcrText(text);
 
       if (result.inferredReason) {
@@ -221,7 +234,7 @@ export function BudgetExtractorCard({
             text.includes("Celular") ||
             text.includes("Data") ||
             text.includes("Valor") ||
-            text.includes("R$"))
+            text.includes("Proposta"))
         ) {
           e.preventDefault();
           processTextFromClipboard(text);
@@ -260,12 +273,14 @@ export function BudgetExtractorCard({
 
   const handleClearImage = () => {
     setImageSrc(null);
+    setDebugImageSrc(null);
     setClientName("");
     setPhone("");
     setBudgetAmount("");
     setBudgetDate("");
     setRawOcrText("");
     setRegionLogs([]);
+    setDetectedBoxes([]);
     setFieldsDetected({
       clientName: false,
       phone: false,
@@ -328,7 +343,9 @@ export function BudgetExtractorCard({
   const returnOptions: ReturnPeriod[] = ["Amanhã", "2 dias", "3 dias", "1 semana"];
 
   const detectedFieldsCount = Object.values(fieldsDetected).filter(Boolean).length;
-  const hasEmptyFields = hasProcessed && detectedFieldsCount < 4;
+
+  // Active display image (original or debug with colored bounding boxes)
+  const currentDisplayImage = showDebugOverlay && debugImageSrc ? debugImageSrc : imageSrc;
 
   return (
     <div className="bg-white rounded-3xl border border-slate-200/90 shadow-[0_4px_24px_rgba(0,0,0,0.03)] overflow-hidden transition-all">
@@ -350,7 +367,7 @@ export function BudgetExtractorCard({
               </div>
               <div className="flex items-center gap-1.5 text-xs text-slate-500">
                 <Target className="h-3.5 w-3.5 text-blue-600" />
-                <span>Layout Casa do Aço • Extração por Regiões Fixas</span>
+                <span>Layout Casa do Aço • Âncoras Relativas (Para & Proposta)</span>
               </div>
             </div>
 
@@ -390,13 +407,13 @@ export function BudgetExtractorCard({
               className="hidden"
             />
 
-            {imageSrc ? (
-              /* Image Preview & AI Scanner Overlay */
+            {currentDisplayImage ? (
+              /* Image Preview with Optional Color-Coded Bounding Box Overlay */
               <div className="relative w-full h-full flex flex-col items-center justify-center">
                 <div className="relative rounded-xl overflow-hidden shadow-sm max-h-[280px] w-full flex items-center justify-center bg-slate-100">
                   <img
-                    src={imageSrc}
-                    alt="Print do orçamento"
+                    src={currentDisplayImage}
+                    alt="Print do orçamento com regiões detectadas"
                     className="w-full h-full object-contain max-h-[280px] rounded-xl"
                   />
 
@@ -409,16 +426,36 @@ export function BudgetExtractorCard({
                       </div>
                       <div className="px-4 py-2 rounded-full bg-slate-900/95 text-white text-xs font-semibold tracking-wide flex items-center gap-2 shadow-lg">
                         <Sparkles className="h-4 w-4 text-blue-400 animate-spin" />
-                        <span>Lendo regiões Casa do Aço... ({analysisProgress}%)</span>
+                        <span>Mapeando âncoras Casa do Aço... ({analysisProgress}%)</span>
                       </div>
                     </div>
                   )}
                 </div>
 
                 {!isAnalyzing && (
-                  <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 font-medium">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    <span>Print Casa do Aço carregado • Pressione Ctrl+V para trocar</span>
+                  <div className="mt-3 flex items-center justify-between w-full px-1">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                      <span>Print processado</span>
+                    </div>
+
+                    {debugImageSrc && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowDebugOverlay(!showDebugOverlay);
+                        }}
+                        className={`text-xs px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1.5 transition-all ${
+                          showDebugOverlay
+                            ? "bg-blue-600 text-white shadow-xs"
+                            : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        <span>{showDebugOverlay ? "Retângulos Ativos" : "Ver Retângulos"}</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -445,6 +482,31 @@ export function BudgetExtractorCard({
             )}
           </div>
 
+          {/* Visual Debugging Legend when rectangles are active */}
+          {hasProcessed && debugImageSrc && showDebugOverlay && (
+            <div className="p-2.5 rounded-xl bg-slate-100/80 border border-slate-200 text-[11px] font-medium text-slate-700 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-500 font-semibold">Legenda de Regiões:</span>
+              <div className="flex items-center gap-3">
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-blue-500" />
+                  <span>Cliente (Para)</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-purple-500" />
+                  <span>Telefone</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-500" />
+                  <span>Data</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                  <span>Valor</span>
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* OCR Raw Text Debug (Collapsible) */}
           {rawOcrText && (
             <div className="pt-1">
@@ -454,7 +516,7 @@ export function BudgetExtractorCard({
                 className="text-[11px] text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1 transition-colors"
               >
                 <FileText className="h-3 w-3 text-slate-400" />
-                <span>{showRawText ? "Ocultar" : "Ver"} texto bruto completo da página</span>
+                <span>{showRawText ? "Ocultar" : "Ver"} texto bruto reconhecido pelo OCR</span>
                 {showRawText ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
               </button>
 
@@ -523,8 +585,8 @@ export function BudgetExtractorCard({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                  <User className="h-3.5 w-3.5 text-slate-400" />
-                  Cliente <span className="text-[10px] text-slate-400 font-normal">(abaixo de Para)</span>
+                  <User className="h-3.5 w-3.5 text-blue-600" />
+                  Cliente <span className="text-[10px] text-slate-400 font-normal">(âncora 'Para')</span>
                 </Label>
                 {hasProcessed && !clientName && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -544,12 +606,12 @@ export function BudgetExtractorCard({
               />
             </div>
 
-            {/* Field: Telefone - Linha que contém Celular: */}
+            {/* Field: Telefone - Logo abaixo de 'Para' na mesma região */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                  <Phone className="h-3.5 w-3.5 text-slate-400" />
-                  Telefone <span className="text-[10px] text-slate-400 font-normal">(linha Celular:)</span>
+                  <Phone className="h-3.5 w-3.5 text-purple-600" />
+                  Telefone <span className="text-[10px] text-slate-400 font-normal">(abaixo de 'Para')</span>
                 </Label>
                 {hasProcessed && !phone && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -569,11 +631,11 @@ export function BudgetExtractorCard({
               />
             </div>
 
-            {/* Field: Valor do orçamento - Prioridade Valor à Vista R$, senão Valor Total */}
+            {/* Field: Valor do orçamento - Inalterado (Prioridade Valor à Vista R$, senão Valor Total) */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                  <DollarSign className="h-3.5 w-3.5 text-slate-400" />
+                  <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
                   Valor do orçamento <span className="text-[10px] text-slate-400 font-normal">(À Vista / Total)</span>
                 </Label>
                 {hasProcessed && !budgetAmount && (
@@ -599,12 +661,12 @@ export function BudgetExtractorCard({
               </div>
             </div>
 
-            {/* Field: Data do orçamento - Quadro superior direito ao lado de Data */}
+            {/* Field: Data do orçamento - Abaixo da âncora 'Número da Proposta' */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                  Data do orçamento <span className="text-[10px] text-slate-400 font-normal">(quadro superior direito)</span>
+                  <Calendar className="h-3.5 w-3.5 text-amber-600" />
+                  Data do orçamento <span className="text-[10px] text-slate-400 font-normal">(abaixo de Proposta)</span>
                 </Label>
                 {hasProcessed && !budgetDate && (
                   <span className="text-[10px] text-amber-600 font-medium">
@@ -625,14 +687,14 @@ export function BudgetExtractorCard({
             </div>
           </div>
 
-          {/* DIAGNOSTIC REGION LOGS PANEL - Prompted by user */}
+          {/* DIAGNOSTIC REGION LOGS PANEL */}
           {hasProcessed && regionLogs.length > 0 && (
             <div className="p-3.5 rounded-2xl bg-slate-50/90 border border-slate-200/90 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Terminal className="h-4 w-4 text-blue-600" />
                   <span className="text-xs font-bold text-slate-800">
-                    Logs de Leitura por Região (Casa do Aço)
+                    Logs de Leitura por Âncoras (Casa do Aço)
                   </span>
                 </div>
                 <button
