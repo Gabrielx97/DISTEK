@@ -27,25 +27,22 @@ import { performCasaDoAcoOCR } from "@/lib/ocr-parser";
 import {
   INITIAL_DAILY_QUEUE,
   SELLERS,
-  addReturnPeriod,
   formatCurrencyBRL,
-  getRecommendedReturn,
   priorityLabel,
   toDateKey,
   type FollowUpItem,
   type FollowUpPriority,
   type FollowUpReason,
-  type ReturnPeriod,
   type SellerRankingRow,
 } from "@/lib/follow-up-types";
 
-const STORAGE_KEY = "casa-do-aco-followup-v4";
+const STORAGE_KEY = "casa-do-aco-followup-v5";
 type AppTab = "Painel" | "Novo follow-up" | "Follow-ups" | "Clientes" | "Ranking" | "Relatórios" | "Configurações";
-type QueueFilter = "todos" | "hoje" | "atrasados" | "quentes" | "ganhos";
+type QueueFilter = "todos" | "hoje" | "amanha" | "data" | "atrasados" | "quentes" | "ganhos";
 type FollowUpOutcome = "won" | "no-answer" | "later" | "lost";
+type ScheduleMode = "today" | "tomorrow" | "custom";
 
 const reasons: FollowUpReason[] = ["Vai pensar", "Sem dinheiro", "Vai falar com a esposa", "Não atendeu", "Pediu desconto"];
-const returnPeriods: ReturnPeriod[] = ["Amanhã", "2 dias", "3 dias", "1 semana"];
 const priorities: FollowUpPriority[] = ["high", "medium", "low"];
 
 const VALID_DDDS = new Set([
@@ -64,6 +61,26 @@ const moneyToNumber = (value: string) => {
   const parsed = Number(value.replace(/R\$/gi, "").replace(/\s/g, "").replace(/\./g, "").replace(",", "."));
   return Number.isFinite(parsed) ? parsed : 0;
 };
+
+function tomorrowKey(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  return toDateKey(date);
+}
+
+function formatDateKeyBR(value?: string): string {
+  if (!value) return "Sem data";
+  const [year, month, day] = value.split("-");
+  if (!year || !month || !day) return value;
+  return `${day}/${month}/${year}`;
+}
+
+function scheduleLabel(value: string | undefined, todayKey: string): string {
+  if (!value) return "Sem data";
+  if (value === todayKey) return "Hoje";
+  if (value === tomorrowKey()) return "Amanhã";
+  return formatDateKeyBR(value);
+}
 
 function formatBrazilPhoneInput(value: string): string {
   const digits = value.replace(/\D/g, "").slice(0, 11);
@@ -119,8 +136,10 @@ const priorityClasses: Record<FollowUpPriority, string> = {
 function loadItems(): FollowUpItem[] {
   if (typeof window === "undefined") return INITIAL_DAILY_QUEUE;
   try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
-    return value ? (JSON.parse(value) as FollowUpItem[]) : INITIAL_DAILY_QUEUE;
+    const current = window.localStorage.getItem(STORAGE_KEY);
+    if (current) return JSON.parse(current) as FollowUpItem[];
+    const previous = window.localStorage.getItem("casa-do-aco-followup-v4");
+    return previous ? (JSON.parse(previous) as FollowUpItem[]) : INITIAL_DAILY_QUEUE;
   } catch {
     return INITIAL_DAILY_QUEUE;
   }
@@ -161,7 +180,9 @@ export function CommercialFollowUpApp() {
   const todayKey = toDateKey(new Date());
   const ranking = useMemo(() => calculateRanking(items, todayKey), [items, todayKey]);
 
-  useEffect(() => { if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }, [items]);
+  useEffect(() => {
+    if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  }, [items]);
 
   const active = items.filter((item) => ["pending", "rescheduled"].includes(item.status));
   const today = active.filter((item) => item.scheduledDate === todayKey);
@@ -190,9 +211,7 @@ export function CommercialFollowUpApp() {
     }
 
     if (outcome === "no-answer") {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      updateItem(item.id, { ...common, status: "rescheduled", scheduledDate: toDateKey(tomorrow), scheduledTime: "09:00" });
+      updateItem(item.id, { ...common, status: "rescheduled", scheduledDate: tomorrowKey(), scheduledTime: "09:00" });
       toast.info("Cliente não respondeu", { description: "Próxima tentativa agendada para amanhã às 09:00." });
       return;
     }
@@ -202,7 +221,7 @@ export function CommercialFollowUpApp() {
       return;
     }
     updateItem(item.id, { ...common, status: "rescheduled", scheduledDate: returnDate, scheduledTime: "09:00" });
-    toast.success("Próximo contato agendado.");
+    toast.success("Próximo contato agendado.", { description: `Retorno em ${formatDateKeyBR(returnDate)}.` });
   };
 
   const nav: Array<{ label: AppTab; icon: ReactNode }> = [
@@ -224,7 +243,7 @@ export function CommercialFollowUpApp() {
 
     <main className="mx-auto max-w-[1500px] px-4 py-6 lg:px-7 lg:py-8">
       {activeTab === "Painel" && <Dashboard items={items} todayKey={todayKey} today={today} overdue={overdue} hot={hot} active={active} recovered={recovered} opportunity={opportunity} ranking={ranking} onNew={() => setActiveTab("Novo follow-up")} onQueue={() => setActiveTab("Follow-ups")} onOutcome={applyOutcome} />}
-      {activeTab === "Novo follow-up" && <NewFollowUp onSave={(item) => { setItems((current) => [item, ...current]); setActiveTab("Painel"); }} />}
+      {activeTab === "Novo follow-up" && <NewFollowUp onSave={(item) => { setItems((current) => [item, ...current]); setActiveTab("Follow-ups"); }} />}
       {activeTab === "Follow-ups" && <FollowUps items={items} todayKey={todayKey} onOutcome={applyOutcome} />}
       {activeTab === "Clientes" && <Clients items={items} />}
       {activeTab === "Ranking" && <Ranking ranking={ranking} />}
@@ -246,9 +265,7 @@ function Dashboard({ items, todayKey, today, overdue, hot, active, recovered, op
 
 function QueueRow({ item, todayKey, onOutcome }: { item: FollowUpItem; todayKey: string; onOutcome: (item: FollowUpItem, outcome: FollowUpOutcome, returnDate?: string) => void }) {
   const [open, setOpen] = useState(false);
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-  const minReturnDate = toDateKey(tomorrow);
-  const [returnDate, setReturnDate] = useState(minReturnDate);
+  const [returnDate, setReturnDate] = useState(tomorrowKey());
   const isOverdue = !!item.scheduledDate && item.scheduledDate < todayKey && ["pending", "rescheduled"].includes(item.status);
 
   const runOutcome = (outcome: FollowUpOutcome) => {
@@ -256,8 +273,8 @@ function QueueRow({ item, todayKey, onOutcome }: { item: FollowUpItem; todayKey:
     setOpen(false);
   };
 
-  return <div className="p-4"><div className="flex flex-col gap-4 lg:flex-row lg:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-bold text-slate-200">{item.clientName}</p><TemperatureBadge priority={item.priority} />{isOverdue && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-300">ATRASADO</span>}</div><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.phone}</span><span>{formatCurrencyBRL(item.budgetAmount)}</span><span>{item.reason}</span><span>{item.sellerName || "Sem vendedor"}</span></div></div><div className="flex items-center gap-3"><div className="hidden text-right md:block"><p className="text-xs font-semibold text-slate-300">{item.scheduledDate === todayKey ? "Hoje" : item.scheduledDate || "Sem data"}</p><p className="text-[10px] text-slate-600">{item.scheduledTime}</p></div><button onClick={() => setOpen((value) => !value)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-black text-white hover:bg-blue-500">Fazer follow-up</button></div></div>
-    {open && <div className="mt-4 rounded-xl border border-slate-800 bg-[#080b10] p-4"><p className="text-xs font-bold text-white">Qual foi o resultado deste contato?</p><p className="mt-1 text-[11px] text-slate-600">O sistema só reagenda quando o resultado pedir uma nova tentativa.</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><button onClick={() => runOutcome("won")} className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-left text-xs font-bold text-emerald-300">Comprou<span className="mt-1 block text-[10px] font-normal text-emerald-400/60">Encerra e conta conversão</span></button><button onClick={() => runOutcome("no-answer")} className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-left text-xs font-bold text-amber-300">Não respondeu<span className="mt-1 block text-[10px] font-normal text-amber-400/60">Nova tentativa amanhã 09:00</span></button><button onClick={() => runOutcome("lost")} className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-left text-xs font-bold text-red-300">Perdeu<span className="mt-1 block text-[10px] font-normal text-red-400/60">Encerra sem conversão</span></button><div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3"><p className="text-xs font-bold text-blue-300">Retornar depois</p><input type="date" min={minReturnDate} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} className="mt-2 h-8 w-full rounded-lg border border-blue-500/20 bg-black/20 px-2 text-[11px] text-blue-100" /><button onClick={() => runOutcome("later")} className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-bold text-white">Agendar</button></div></div></div>}
+  return <div className="p-4"><div className="flex flex-col gap-4 lg:flex-row lg:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-bold text-slate-200">{item.clientName}</p><TemperatureBadge priority={item.priority} />{isOverdue && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-300">ATRASADO</span>}</div><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.phone}</span><span>{formatCurrencyBRL(item.budgetAmount)}</span><span>{item.reason}</span><span>{item.sellerName || "Sem vendedor"}</span></div></div><div className="flex items-center gap-3"><div className="text-right"><p className="text-xs font-semibold text-slate-300">{scheduleLabel(item.scheduledDate, todayKey)}</p><p className="text-[10px] text-slate-600">{item.scheduledTime}</p></div>{["pending", "rescheduled"].includes(item.status) && <button onClick={() => setOpen((value) => !value)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-black text-white hover:bg-blue-500">Fazer follow-up</button>}</div></div>
+    {open && <div className="mt-4 rounded-xl border border-slate-800 bg-[#080b10] p-4"><p className="text-xs font-bold text-white">Qual foi o resultado deste contato?</p><p className="mt-1 text-[11px] text-slate-600">O sistema só reagenda quando o resultado pedir uma nova tentativa.</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><button onClick={() => runOutcome("won")} className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-left text-xs font-bold text-emerald-300">Comprou<span className="mt-1 block text-[10px] font-normal text-emerald-400/60">Encerra e conta conversão</span></button><button onClick={() => runOutcome("no-answer")} className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-left text-xs font-bold text-amber-300">Não respondeu<span className="mt-1 block text-[10px] font-normal text-amber-400/60">Nova tentativa amanhã 09:00</span></button><button onClick={() => runOutcome("lost")} className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-left text-xs font-bold text-red-300">Perdeu<span className="mt-1 block text-[10px] font-normal text-red-400/60">Encerra sem conversão</span></button><div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3"><p className="text-xs font-bold text-blue-300">Retornar depois</p><input type="date" min={todayKey} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} className="mt-2 h-8 w-full rounded-lg border border-blue-500/20 bg-black/20 px-2 text-[11px] text-blue-100" /><button onClick={() => runOutcome("later")} className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-bold text-white">Agendar</button></div></div></div>}
   </div>;
 }
 
@@ -272,11 +289,14 @@ function NewFollowUp({ onSave }: { onSave: (item: FollowUpItem) => void }) {
   const [amount, setAmount] = useState("");
   const [budgetDate, setBudgetDate] = useState("");
   const [reason, setReason] = useState<FollowUpReason>("Vai pensar");
-  const [returnPeriod, setReturnPeriod] = useState<ReturnPeriod>("2 dias");
   const [priority, setPriority] = useState<FollowUpPriority>("high");
   const [seller, setSeller] = useState<string>(SELLERS[0]);
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>("today");
+  const [customScheduleDate, setCustomScheduleDate] = useState(toDateKey(new Date()));
   const phoneValidation = validateBrazilPhone(phone);
   const dateValidation = validateBudgetDate(budgetDate);
+  const todayKey = toDateKey(new Date());
+  const firstFollowUpDate = scheduleMode === "today" ? todayKey : scheduleMode === "tomorrow" ? tomorrowKey() : customScheduleDate;
 
   const processFile = async (file: File | Blob) => {
     if (file instanceof File && !file.type.startsWith("image/")) { toast.error("Envie uma imagem ou print do orçamento."); return; }
@@ -302,17 +322,14 @@ function NewFollowUp({ onSave }: { onSave: (item: FollowUpItem) => void }) {
     window.addEventListener("paste", onPaste); return () => window.removeEventListener("paste", onPaste);
   }, []);
 
-  const selectReason = (value: FollowUpReason) => { setReason(value); setReturnPeriod(getRecommendedReturn(value)); };
-  const scheduledPreview = toDateKey(addReturnPeriod(new Date(), returnPeriod));
-
   const save = () => {
     const numericAmount = moneyToNumber(amount);
     if (!clientName.trim()) { toast.error("Informe o nome do cliente."); return; }
     if (!phoneValidation.valid) { toast.error(phoneValidation.message); return; }
     if (!numericAmount) { toast.error("Informe um valor de orçamento válido."); return; }
     if (!dateValidation.valid) { toast.error(dateValidation.message); return; }
+    if (!firstFollowUpDate || firstFollowUpDate < todayKey) { toast.error("A data do follow-up deve ser hoje ou uma data futura."); return; }
 
-    const scheduled = addReturnPeriod(new Date(), returnPeriod);
     const item: FollowUpItem = {
       id: `fup-${Date.now()}`,
       clientName: clientName.trim(),
@@ -320,9 +337,8 @@ function NewFollowUp({ onSave }: { onSave: (item: FollowUpItem) => void }) {
       budgetAmount: numericAmount,
       budgetDate: budgetDate.trim(),
       reason,
-      returnPeriod,
       priority,
-      scheduledDate: toDateKey(scheduled),
+      scheduledDate: firstFollowUpDate,
       scheduledTime: "09:00",
       status: "pending",
       sellerName: seller,
@@ -331,24 +347,54 @@ function NewFollowUp({ onSave }: { onSave: (item: FollowUpItem) => void }) {
       ...(imageSrc ? { quoteImage: imageSrc } : {}),
     };
     onSave(item);
-    toast.success("Follow-up criado", { description: `${clientName} entrou na agenda de ${seller}.` });
+    const when = firstFollowUpDate === todayKey ? "hoje" : firstFollowUpDate === tomorrowKey() ? "amanhã" : `em ${formatDateKeyBR(firstFollowUpDate)}`;
+    toast.success("Follow-up criado", { description: `${clientName} entrou na agenda de ${seller} para ${when}.` });
   };
 
   const drop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); const file = event.dataTransfer.files?.[0]; if (file) processFile(file); };
 
-  return <div className="space-y-6"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-blue-400">Novo follow-up</p><h1 className="mt-2 text-3xl font-black text-white">Orçamento → próxima ação.</h1><p className="mt-2 text-sm text-slate-500">O sistema lê os quatro dados, valida telefone e data, e só salva depois da conferência.</p></div>
+  return <div className="space-y-6"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-blue-400">Novo follow-up</p><h1 className="mt-2 text-3xl font-black text-white">Orçamento → próxima ação.</h1><p className="mt-2 text-sm text-slate-500">Cadastre o orçamento e escolha exatamente quando ele deve entrar na fila de follow-up.</p></div>
     <div className="grid gap-5 xl:grid-cols-[1fr_1.05fr]"><div onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop} onClick={() => inputRef.current?.click()} className={`min-h-[520px] cursor-pointer rounded-2xl border-2 border-dashed p-5 ${dragging ? "border-blue-500 bg-blue-500/5" : "border-slate-800 bg-slate-950/60"}`}><input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) processFile(file); }} />{imageSrc ? <div className="relative flex h-full min-h-[470px] items-center justify-center overflow-hidden rounded-xl bg-black"><img src={imageSrc} alt="Orçamento" className="max-h-[470px] w-full object-contain" />{loading && <div className="absolute inset-0 grid place-items-center bg-black/70"><div className="text-center"><Sparkles className="mx-auto h-8 w-8 animate-pulse text-blue-400" /><p className="mt-3 text-sm font-bold">Lendo orçamento… {progress}%</p></div></div>}</div> : <div className="flex min-h-[470px] flex-col items-center justify-center text-center"><span className="grid h-16 w-16 place-items-center rounded-2xl border border-blue-500/20 bg-blue-500/10 text-blue-300"><Upload className="h-7 w-7" /></span><p className="mt-5 font-bold text-white">Cole o print com Ctrl+V</p><p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-500">Ou clique/arraste uma imagem do orçamento.</p></div>}</div>
     <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Confirme os dados</h2><p className="mt-1 text-xs text-slate-500">Campos inválidos não entram na agenda.</p><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Cliente</span><input value={clientName} onChange={(e) => setClientName(e.target.value)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm font-semibold text-white outline-none focus:border-blue-500" /></label><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Telefone com DDD</span><input inputMode="numeric" value={phone} onChange={(e) => setPhone(formatBrazilPhoneInput(e.target.value))} placeholder="(92) 99999-9999" className={`h-11 w-full rounded-xl border bg-[#080b10] px-3 text-sm font-semibold text-white outline-none ${phone && !phoneValidation.valid ? "border-red-500/60" : "border-slate-800 focus:border-blue-500"}`} /><p className={`text-[10px] ${phone && !phoneValidation.valid ? "text-red-400" : "text-slate-600"}`}>{phone ? phoneValidation.message : "DDD válido + 8 ou 9 dígitos."}</p></label><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Valor do orçamento</span><input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="3.870,00" className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm font-semibold text-white outline-none focus:border-blue-500" /></label><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Data do orçamento</span><input inputMode="numeric" value={budgetDate} onChange={(e) => setBudgetDate(formatDateInput(e.target.value))} placeholder="DD/MM/AAAA" className={`h-11 w-full rounded-xl border bg-[#080b10] px-3 text-sm font-semibold text-white outline-none ${budgetDate && !dateValidation.valid ? "border-red-500/60" : "border-slate-800 focus:border-blue-500"}`} /><p className={`text-[10px] ${budgetDate && !dateValidation.valid ? "text-red-400" : "text-slate-600"}`}>{budgetDate ? dateValidation.message : `Somente DD/MM/AAAA; ano ${new Date().getFullYear()} ou futuro.`}</p></label></div>
-    <div className="mt-6"><p className="text-[11px] font-semibold text-slate-500">Motivo da não compra</p><div className="mt-2 flex flex-wrap gap-2">{reasons.map((value) => <button key={value} onClick={() => selectReason(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${reason === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-400"}`}>{value}</button>)}</div></div>
+    <div className="mt-6"><p className="text-[11px] font-semibold text-slate-500">Motivo da não compra</p><div className="mt-2 flex flex-wrap gap-2">{reasons.map((value) => <button key={value} onClick={() => setReason(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${reason === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-400"}`}>{value}</button>)}</div></div>
     <div className="mt-5"><p className="text-[11px] font-semibold text-slate-500">Temperatura</p><div className="mt-2 grid grid-cols-3 gap-2">{priorities.map((value) => <button key={value} onClick={() => setPriority(value)} className={`rounded-xl border p-3 text-xs font-bold ${priority === value ? priorityClasses[value] : "border-slate-800 bg-slate-900 text-slate-500"}`}>{priorityLabel(value)}</button>)}</div></div>
-    <div className="mt-5 grid gap-3 sm:grid-cols-2"><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Primeiro retorno</span><select value={returnPeriod} onChange={(e) => setReturnPeriod(e.target.value as ReturnPeriod)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white">{returnPeriods.map((value) => <option key={value}>{value}</option>)}</select><p className="text-[10px] text-slate-600">Entra na fila em {scheduledPreview} às 09:00.</p></label><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Vendedor responsável</span><select value={seller} onChange={(e) => setSeller(e.target.value)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white">{SELLERS.map((value) => <option key={value}>{value}</option>)}</select></label></div>
+    <div className="mt-5"><p className="text-[11px] font-semibold text-slate-500">Quando fazer o primeiro follow-up?</p><div className="mt-2 grid grid-cols-3 gap-2"><button onClick={() => setScheduleMode("today")} className={`rounded-xl border p-3 text-xs font-bold ${scheduleMode === "today" ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-500"}`}>Hoje</button><button onClick={() => setScheduleMode("tomorrow")} className={`rounded-xl border p-3 text-xs font-bold ${scheduleMode === "tomorrow" ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-500"}`}>Amanhã</button><button onClick={() => setScheduleMode("custom")} className={`rounded-xl border p-3 text-xs font-bold ${scheduleMode === "custom" ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-500"}`}>Data personalizada</button></div>{scheduleMode === "custom" && <input type="date" min={todayKey} value={customScheduleDate} onChange={(e) => setCustomScheduleDate(e.target.value)} className="mt-3 h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white" />}<p className="mt-2 text-[10px] text-slate-600">Este orçamento aparecerá em Follow-ups → {firstFollowUpDate === todayKey ? "Hoje" : firstFollowUpDate === tomorrowKey() ? "Amanhã" : formatDateKeyBR(firstFollowUpDate)}.</p></div>
+    <label className="mt-5 block space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Vendedor responsável</span><select value={seller} onChange={(e) => setSeller(e.target.value)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white">{SELLERS.map((value) => <option key={value}>{value}</option>)}</select></label>
     <button onClick={save} className="mt-6 h-12 w-full rounded-xl bg-blue-600 text-sm font-black text-white hover:bg-blue-500">Salvar e colocar na agenda</button></div></div></div>;
 }
 
 function FollowUps({ items, todayKey, onOutcome }: { items: FollowUpItem[]; todayKey: string; onOutcome: (item: FollowUpItem, outcome: FollowUpOutcome, returnDate?: string) => void }) {
-  const [filter, setFilter] = useState<QueueFilter>("todos"); const [search, setSearch] = useState("");
-  const filtered = items.filter((item) => { const text = `${item.clientName} ${item.phone} ${item.sellerName || ""}`.toLowerCase(); if (!text.includes(search.toLowerCase())) return false; if (filter === "hoje") return item.scheduledDate === todayKey && ["pending", "rescheduled"].includes(item.status); if (filter === "atrasados") return !!item.scheduledDate && item.scheduledDate < todayKey && ["pending", "rescheduled"].includes(item.status); if (filter === "quentes") return item.priority === "high" && ["pending", "rescheduled"].includes(item.status); if (filter === "ganhos") return item.status === "won"; return true; }).sort((a, b) => (a.scheduledDate || "9999").localeCompare(b.scheduledDate || "9999"));
-  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Central de follow-ups</h1><p className="mt-2 text-sm text-slate-500">Aqui não existe “reagendar por reagendar”: execute o contato e registre o resultado.</p></div><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex flex-wrap gap-2">{(["todos", "hoje", "atrasados", "quentes", "ganhos"] as QueueFilter[]).map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold capitalize ${filter === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-950 text-slate-500"}`}>{value}</button>)}</div><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-600" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, telefone ou vendedor" className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs outline-none lg:w-80" /></div></div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="divide-y divide-slate-900">{filtered.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onOutcome={onOutcome} />)}</div></div></div>;
+  const [filter, setFilter] = useState<QueueFilter>("hoje");
+  const [search, setSearch] = useState("");
+  const [filterDate, setFilterDate] = useState(tomorrowKey());
+  const activeStatuses = ["pending", "rescheduled"];
+  const tomorrow = tomorrowKey();
+  const todayCount = items.filter((item) => item.scheduledDate === todayKey && activeStatuses.includes(item.status)).length;
+  const tomorrowCount = items.filter((item) => item.scheduledDate === tomorrow && activeStatuses.includes(item.status)).length;
+
+  const filtered = items.filter((item) => {
+    const text = `${item.clientName} ${item.phone} ${item.sellerName || ""}`.toLowerCase();
+    if (!text.includes(search.toLowerCase())) return false;
+    if (filter === "hoje") return item.scheduledDate === todayKey && activeStatuses.includes(item.status);
+    if (filter === "amanha") return item.scheduledDate === tomorrow && activeStatuses.includes(item.status);
+    if (filter === "data") return item.scheduledDate === filterDate && activeStatuses.includes(item.status);
+    if (filter === "atrasados") return !!item.scheduledDate && item.scheduledDate < todayKey && activeStatuses.includes(item.status);
+    if (filter === "quentes") return item.priority === "high" && activeStatuses.includes(item.status);
+    if (filter === "ganhos") return item.status === "won";
+    return true;
+  }).sort((a, b) => (a.scheduledDate || "9999").localeCompare(b.scheduledDate || "9999") || a.scheduledTime.localeCompare(b.scheduledTime));
+
+  const labels: Record<QueueFilter, string> = {
+    todos: "Todos",
+    hoje: `Hoje (${todayCount})`,
+    amanha: `Amanhã (${tomorrowCount})`,
+    data: "Data específica",
+    atrasados: "Atrasados",
+    quentes: "Quentes",
+    ganhos: "Ganhos",
+  };
+
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Central de follow-ups</h1><p className="mt-2 text-sm text-slate-500">Veja o que precisa ser feito hoje, amanhã ou em qualquer data escolhida.</p></div><div className="flex flex-col gap-3"><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex flex-wrap gap-2">{(["hoje", "amanha", "data", "atrasados", "quentes", "todos", "ganhos"] as QueueFilter[]).map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${filter === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-950 text-slate-500"}`}>{labels[value]}</button>)}</div><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-600" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, telefone ou vendedor" className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs outline-none lg:w-80" /></div></div>{filter === "data" && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3"><CalendarDays className="h-4 w-4 text-blue-400" /><span className="text-xs text-slate-500">Mostrar follow-ups de:</span><input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="h-9 rounded-lg border border-slate-800 bg-[#080b10] px-3 text-xs text-white" /><span className="text-xs font-semibold text-slate-300">{filtered.length} agendado(s)</span></div>}</div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="divide-y divide-slate-900">{filtered.length ? filtered.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onOutcome={onOutcome} />) : <div className="p-10 text-center"><p className="text-sm font-semibold text-slate-400">Nenhum follow-up nesta seleção.</p><p className="mt-1 text-xs text-slate-600">Escolha outra data ou cadastre um novo orçamento.</p></div>}</div></div></div>;
 }
 
 function Clients({ items }: { items: FollowUpItem[] }) {
@@ -359,14 +405,21 @@ function Clients({ items }: { items: FollowUpItem[] }) {
 function Ranking({ ranking }: { ranking: SellerRankingRow[] }) {
   return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Ranking dos vendedores</h1><p className="mt-2 text-sm text-slate-500">Pontuação valoriza execução, conversão e dinheiro recuperado; atraso tira pontos.</p></div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60">{ranking.map((row, index) => <div key={row.sellerName} className="grid gap-4 border-b border-slate-900 p-5 last:border-0 lg:grid-cols-[55px_1.5fr_repeat(5,1fr)] lg:items-center"><div className={`grid h-10 w-10 place-items-center rounded-xl font-black ${index === 0 ? "bg-amber-500/15 text-amber-300" : "bg-slate-900 text-slate-500"}`}>{index + 1}</div><div><p className="font-bold text-white">{row.sellerName}</p><p className="text-[11px] text-slate-600">{row.score} pontos</p></div><RankValue label="Follow-ups" value={String(row.totalFollowUps)} /><RankValue label="Concluídos" value={String(row.completedFollowUps)} /><RankValue label="Conversão" value={`${row.conversionRate.toFixed(1)}%`} /><RankValue label="Recuperado" value={formatCurrencyBRL(row.recoveredRevenue)} /><RankValue label="Atrasados" value={String(row.overdue)} /></div>)}</div></div>;
 }
-function RankValue({ label, value }: { label: string; value: string }) { return <div><p className="text-[10px] uppercase tracking-wider text-slate-600">{label}</p><p className="mt-1 text-sm font-black text-slate-200">{value}</p></div>; }
+
+function RankValue({ label, value }: { label: string; value: string }) {
+  return <div><p className="text-[10px] uppercase tracking-wider text-slate-600">{label}</p><p className="mt-1 text-sm font-black text-slate-200">{value}</p></div>;
+}
 
 function Reports({ items, ranking }: { items: FollowUpItem[]; ranking: SellerRankingRow[] }) {
-  const completed = items.filter((item) => ["completed", "won", "lost"].includes(item.status)); const won = items.filter((item) => item.status === "won"); const totalBudget = items.reduce((sum, item) => sum + item.budgetAmount, 0); const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0); const rate = completed.length ? won.length / completed.length * 100 : 0;
+  const completed = items.filter((item) => ["completed", "won", "lost"].includes(item.status));
+  const won = items.filter((item) => item.status === "won");
+  const totalBudget = items.reduce((sum, item) => sum + item.budgetAmount, 0);
+  const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
+  const rate = completed.length ? won.length / completed.length * 100 : 0;
   return <div className="space-y-6"><div><h1 className="text-3xl font-black text-white">Relatórios</h1><p className="mt-2 text-sm text-slate-500">O que o time está executando e quanto o follow-up está recuperando.</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><MetricCard title="Orçamentos registrados" value={String(items.length)} subtitle={formatCurrencyBRL(totalBudget)} icon={<CalendarDays className="h-5 w-5" />} /><MetricCard title="Follow-ups encerrados" value={String(completed.length)} subtitle="com resultado registrado" icon={<Phone className="h-5 w-5" />} /><MetricCard title="Conversões" value={`${rate.toFixed(1)}%`} subtitle={`${won.length} vendas recuperadas`} icon={<CheckCircle2 className="h-5 w-5" />} /><MetricCard title="Receita recuperada" value={formatCurrencyBRL(recovered)} subtitle="atribuída ao follow-up" icon={<CircleDollarSign className="h-5 w-5" />} /></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Performance por vendedor</h2><div className="mt-5 space-y-4">{ranking.map((row) => <div key={row.sellerName}><div className="mb-2 flex items-center justify-between text-xs"><span className="font-semibold text-slate-300">{row.sellerName}</span><span className="text-slate-500">{row.completionRate.toFixed(0)}% concluído • {formatCurrencyBRL(row.recoveredRevenue)}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-900"><div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.min(100, row.completionRate)}%` }} /></div></div>)}</div></div></div>;
 }
 
 function SettingsView({ onReset }: { onReset: () => void }) {
   const currentYear = new Date().getFullYear();
-  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Configurações</h1><p className="mt-2 text-sm text-slate-500">Regras atuais do fluxo comercial.</p></div><div className="grid gap-4 lg:grid-cols-2"><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Validação de entrada</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>Telefone: DDD brasileiro + 8 ou 9 dígitos.</p><p>Celular de 11 dígitos deve começar com 9.</p><p>Data: DD/MM/AAAA com dia e mês reais.</p><p>Ano do orçamento: {currentYear} ou futuro.</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Lógica do follow-up</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>Comprou → encerra como venda.</p><p>Não respondeu → nova tentativa amanhã.</p><p>Retornar depois → vendedor escolhe a data.</p><p>Perdeu → encerra sem conversão.</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Pontuação do ranking</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>+10 pontos por follow-up concluído</p><p>+35 pontos por venda recuperada</p><p>Valor recuperado aumenta a pontuação</p><p>-4 pontos por follow-up atrasado</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Dados</h2><p className="mt-2 text-sm text-slate-500">Nesta versão, a agenda fica salva no navegador.</p><button onClick={onReset} className="mt-5 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2 text-xs font-bold text-red-300"><XCircle className="mr-1 inline h-3.5 w-3.5" />Restaurar demonstração</button></div></div></div>;
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Configurações</h1><p className="mt-2 text-sm text-slate-500">Regras atuais do fluxo comercial.</p></div><div className="grid gap-4 lg:grid-cols-2"><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Validação de entrada</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>Telefone: DDD brasileiro + 8 ou 9 dígitos.</p><p>Celular de 11 dígitos deve começar com 9.</p><p>Data: DD/MM/AAAA com dia e mês reais.</p><p>Ano do orçamento: {currentYear} ou futuro.</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Agenda do follow-up</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>Novo orçamento pode entrar Hoje, Amanhã ou em data personalizada.</p><p>A Central permite visualizar Hoje, Amanhã e qualquer data específica.</p><p>Não respondeu → nova tentativa amanhã.</p><p>Retornar depois → vendedor escolhe a data.</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Pontuação do ranking</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>+10 pontos por follow-up concluído</p><p>+35 pontos por venda recuperada</p><p>Valor recuperado aumenta a pontuação</p><p>-4 pontos por follow-up atrasado</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Dados</h2><p className="mt-2 text-sm text-slate-500">Nesta versão, a agenda fica salva no navegador.</p><button onClick={onReset} className="mt-5 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2 text-xs font-bold text-red-300"><XCircle className="mr-1 inline h-3.5 w-3.5" />Restaurar demonstração</button></div></div></div>;
 }
