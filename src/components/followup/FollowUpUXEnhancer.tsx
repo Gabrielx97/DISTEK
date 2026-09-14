@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { SELLERS, toDateKey, type FollowUpItem } from "@/lib/follow-up-types";
+import { toDateKey, type FollowUpItem } from "@/lib/follow-up-types";
 
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v5";
 const NOTES_STORAGE_KEY = "casa-do-aco-followup-notes-v1";
@@ -148,7 +148,8 @@ function injectVisibleObservations() {
       if (firstBlock) firstBlock.insertAdjacentElement("afterend", noteBox);
       else row.appendChild(noteBox);
     }
-    noteBox.textContent = `Obs.: ${note}`;
+    const nextText = `Obs.: ${note}`;
+    if (noteBox.textContent !== nextText) noteBox.textContent = nextText;
   });
 }
 
@@ -173,8 +174,10 @@ function injectSellerOverdueCard() {
   ) as HTMLElement | undefined;
   if (!metricSection) return;
 
-  metricSection.classList.remove("xl:grid-cols-4");
-  metricSection.classList.add("xl:grid-cols-5");
+  if (metricSection.classList.contains("xl:grid-cols-4")) {
+    metricSection.classList.remove("xl:grid-cols-4");
+    metricSection.classList.add("xl:grid-cols-5");
+  }
 
   let card = metricSection.querySelector("[data-seller-overdue-card]") as HTMLDivElement | null;
   if (!card) {
@@ -186,7 +189,8 @@ function injectSellerOverdueCard() {
   }
 
   const value = card.querySelector("[data-overdue-value]");
-  if (value) value.textContent = String(sellerOverdueCount());
+  const countText = String(sellerOverdueCount());
+  if (value && value.textContent !== countText) value.textContent = countText;
 }
 
 let overdueFilterActive = false;
@@ -197,7 +201,8 @@ function applyOverdueVisibility(root: Element) {
   if (!list) return;
   Array.from(list.children).forEach((child) => {
     const element = child as HTMLElement;
-    element.style.display = overdueFilterActive && !element.textContent?.includes("ATRASADO") ? "none" : "";
+    const nextDisplay = overdueFilterActive && !element.textContent?.includes("ATRASADO") ? "none" : "";
+    if (element.style.display !== nextDisplay) element.style.display = nextDisplay;
   });
 }
 
@@ -242,10 +247,12 @@ function injectSellerOverdueFilter() {
     });
   }
 
-  overdueButton.textContent = `Atrasados (${sellerOverdueCount()})`;
-  overdueButton.className = overdueFilterActive
+  const label = `Atrasados (${sellerOverdueCount()})`;
+  if (overdueButton.textContent !== label) overdueButton.textContent = label;
+  const nextClass = overdueFilterActive
     ? "rounded-xl border border-red-500 bg-red-500/15 px-3 py-2 text-xs font-bold text-red-300"
     : "rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-bold text-slate-500";
+  if (overdueButton.className !== nextClass) overdueButton.className = nextClass;
 
   buttonsWrap.querySelectorAll("button:not([data-seller-overdue-filter])").forEach((button) => {
     const htmlButton = button as HTMLButtonElement & { dataset: DOMStringMap & { overdueResetBound?: string } };
@@ -271,14 +278,15 @@ export function FollowUpUXEnhancer() {
     };
 
     apply();
-    const observer = new MutationObserver(apply);
-    observer.observe(document.body, { childList: true, subtree: true });
 
+    // Do not observe our own DOM writes: the previous MutationObserver recursively
+    // retriggered itself and could lock the seller preview while changing tabs.
+    const timer = window.setInterval(apply, 600);
     const onStorage = () => apply();
     window.addEventListener("storage", onStorage);
 
     return () => {
-      observer.disconnect();
+      window.clearInterval(timer);
       window.removeEventListener("storage", onStorage);
     };
   }, []);
