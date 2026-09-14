@@ -38,10 +38,12 @@ type Box = { x0: number; y0: number; x1: number; y1: number };
 type Worker = Awaited<ReturnType<typeof createWorker>>;
 
 // Percentuais medidos no modelo de proposta da Casa do Aço enviado pelo usuário.
-// Usar regiões pequenas evita misturar telefone/data com outras colunas da página.
+// Regiões pequenas evitam misturar os campos com bordas/colunas vizinhas.
 const ROI = {
   client: { x: 0.045, y: 0.195, width: 0.63, height: 0.145 },
-  // Área exclusiva do número depois de "Celular:". A leitura isolada evita confundir 9 com 8 no DDD.
+  // Linha exclusiva do nome dentro do quadro "Para".
+  clientNameValue: { x: 0.05, y: 0.221, width: 0.60, height: 0.029 },
+  // Área exclusiva do número depois de "Celular:".
   phoneValue: { x: 0.095, y: 0.272, width: 0.26, height: 0.047 },
   date: { x: 0.883, y: 0.283, width: 0.096, height: 0.036 },
   dateFallback: { x: 0.69, y: 0.215, width: 0.30, height: 0.13 },
@@ -49,17 +51,92 @@ const ROI = {
   amountVista: { x: 0.045, y: 0.64, width: 0.91, height: 0.105 },
 } satisfies Record<string, RatioRect>;
 
-const lines = (text: string) => text.split(/\r?\n/).map((v) => v.replace(/\s+/g, " ").trim()).filter(Boolean);
-const numericOCR = (v: string) => v.replace(/[OoQq]/g, "0").replace(/[Il!]/g, "1").replace(/[Ss]/g, "5").replace(/[Bb]/g, "8");
+const lines = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((v) => v.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+const numericOCR = (v: string) =>
+  v.replace(/[OoQq]/g, "0").replace(/[Il!]/g, "1").replace(/[Ss]/g, "5").replace(/[Bb]/g, "8");
+
+function cleanClientCandidate(value: string): string {
+  let s = value
+    .replace(/^\s*Para\s*[:=\-]?\s*/i, "")
+    .replace(/\s+(?:CPF|CNPJ|Celular|Telefone|Fone|WhatsApp|Data|Proposta)\b.*$/i, "")
+    .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9&.'\-\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Remove tokens claramente contaminados por OCR (mistura forte de letras e números).
+  const tokens = s.split(" ").filter(Boolean);
+  const validTokens = tokens.filter((token) => {
+    const letters = (token.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+    const digits = (token.match(/\d/g) || []).length;
+    return letters > 0 && digits === 0;
+  });
+
+  if (validTokens.length > 0) s = validTokens.join(" ");
+
+  const letters = (s.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+  if (letters < 2) return "";
+  if (/^(?:Para|CPF|CNPJ|Celular|Telefone|Fone|WhatsApp|Data|Proposta|Vendedor)\b/i.test(s)) return "";
+  return s.trim();
+}
+
+function nameBeforeDocumentLabel(text: string): string {
+  for (const row of lines(text)) {
+    const docMatch = row.match(/\b(?:CPF|CNPJ)\b/i);
+    if (!docMatch || docMatch.index === undefined) continue;
+
+    const before = row.slice(0, docMatch.index).trim();
+    const rawTokens = before.split(/\s+/).filter(Boolean);
+
+    // Primeiro tenta a sequência final em CAIXA ALTA. No modelo Casa do Aço,
+    // o nome costuma vir assim e isso elimina o lixo do OCR que aparece antes.
+    const upperRun: string[] = [];
+    for (let i = rawTokens.length - 1; i >= 0; i--) {
+      const cleaned = rawTokens[i]!.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ&.'\-]/g, "");
+      const letters = (cleaned.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+      const isUpper = letters >= 2 && cleaned === cleaned.toUpperCase();
+      if (!isUpper) break;
+      upperRun.unshift(cleaned);
+    }
+    if (upperRun.length >= 1) {
+      const candidate = cleanClientCandidate(upperRun.join(" "));
+      if (candidate) return candidate;
+    }
+
+    // Fallback para nomes em caixa normal: pega a sequência alfabética mais próxima de CPF/CNPJ.
+    const trailing: string[] = [];
+    for (let i = rawTokens.length - 1; i >= 0 && trailing.length < 7; i--) {
+      const token = rawTokens[i]!;
+      if (!/^[A-Za-zÀ-ÖØ-öø-ÿ&.'\-]+$/.test(token)) {
+        if (trailing.length) break;
+        continue;
+      }
+      trailing.unshift(token);
+    }
+    const candidate = cleanClientCandidate(trailing.join(" "));
+    if (candidate) return candidate;
+  }
+  return "";
+}
 
 function clientFrom(text: string): string {
+  // Prioridade 1: no layout da Casa do Aço, o nome fica imediatamente antes de CPF/CNPJ.
+  const anchored = nameBeforeDocumentLabel(text);
+  if (anchored) return anchored;
+
   const all = lines(text);
   const bad = /^(?:para|cpf|cnpj|celular|telefone|fone|whatsapp|data|proposta|vendedor|n[uú]mero\s+da\s+proposta)\b/i;
+
   const plausible = (v: string) => {
-    const s = v.replace(/^para\s*[:=\-]?\s*/i, "").replace(/\s+(?:CPF|CNPJ|Celular|Telefone|Fone|WhatsApp|Data|Proposta)\b.*$/i, "").trim();
+    const s = cleanClientCandidate(v);
+    if (!s || bad.test(s)) return "";
     const letters = (s.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
     const digits = (s.match(/\d/g) || []).length;
-    return !bad.test(s) && s.length >= 2 && letters >= 2 && digits <= Math.max(2, Math.floor(letters / 2)) ? s : "";
+    return s.length >= 2 && letters >= 2 && digits === 0 ? s : "";
   };
 
   for (let i = 0; i < all.length; i++) {
@@ -73,6 +150,7 @@ function clientFrom(text: string): string {
       if (next) return next;
     }
   }
+
   for (const row of all) {
     const v = plausible(row);
     if (v) return v;
@@ -141,7 +219,11 @@ function amountFrom(text: string): { formatted: string; numeric: number; raw: st
     const values = matches.map(moneyNumber).filter((v) => v > 0 && v < 100_000_000);
     if (!values.length) continue;
     const n = Math.max(...values);
-    return { formatted: n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), numeric: n, raw: row };
+    return {
+      formatted: n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      numeric: n,
+      raw: row,
+    };
   }
   return { formatted: "", numeric: 0, raw: "" };
 }
@@ -149,7 +231,15 @@ function amountFrom(text: string): { formatted: string; numeric: number; raw: st
 function log(regionName: string, label: string, raw: string, value: string, ok: string, fail: string): RegionLogItem {
   return value
     ? { regionName, label, rawTextFound: raw || "(vazio)", extractedValue: value, status: "success", notes: ok }
-    : { regionName, label, rawTextFound: raw || "(vazio)", extractedValue: "", status: "empty", failureReason: fail, notes: "Preencha manualmente se o print estiver fora do modelo padrão." };
+    : {
+        regionName,
+        label,
+        rawTextFound: raw || "(vazio)",
+        extractedValue: "",
+        status: "empty",
+        failureReason: fail,
+        notes: "Preencha manualmente se o print estiver fora do modelo padrão.",
+      };
 }
 
 export function parseCasaDoAcoTemplate(text: string): ParsedOCRResult {
@@ -164,7 +254,12 @@ export function parseCasaDoAcoTemplate(text: string): ParsedOCRResult {
     numericAmount: amount.numeric,
     budgetDate,
     rawText: text,
-    fieldsDetected: { clientName: !!clientName, phone: !!phone, budgetAmount: !!amount.formatted, budgetDate: !!budgetDate },
+    fieldsDetected: {
+      clientName: !!clientName,
+      phone: !!phone,
+      budgetAmount: !!amount.formatted,
+      budgetDate: !!budgetDate,
+    },
     regionLogs: [
       log("Texto — cliente", "Cliente", text, clientName, "Cliente identificado.", "Cliente não localizado."),
       log("Texto — celular", "Celular", text, phone, "Telefone validado.", "Celular não localizado."),
@@ -214,28 +309,44 @@ function crop(image: HTMLImageElement, roi: RatioRect): { dataUrl: string; bbox:
   for (let i = 0; i < img.data.length; i += 4) {
     const g = img.data[i]! * 0.299 + img.data[i + 1]! * 0.587 + img.data[i + 2]! * 0.114;
     const v = g > 232 ? 255 : Math.max(0, Math.min(255, (g - 128) * 1.9 + 128));
-    img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v;
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
   }
   ctx.putImageData(img, 0, 0);
   return { dataUrl: canvas.toDataURL("image/png"), bbox };
 }
 
-export async function preprocessCasaDoAcoDocument(source: string | File | Blob): Promise<{ dataUrl: string; width: number; height: number; rawUrl: string }> {
+export async function preprocessCasaDoAcoDocument(
+  source: string | File | Blob,
+): Promise<{ dataUrl: string; width: number; height: number; rawUrl: string }> {
   const loaded = await loadImage(source);
   const prepared = crop(loaded.image, { x: 0, y: 0, width: 1, height: 1 });
-  return { dataUrl: prepared.dataUrl, width: loaded.image.naturalWidth || loaded.image.width, height: loaded.image.naturalHeight || loaded.image.height, rawUrl: loaded.url };
+  return {
+    dataUrl: prepared.dataUrl,
+    width: loaded.image.naturalWidth || loaded.image.width,
+    height: loaded.image.naturalHeight || loaded.image.height,
+    rawUrl: loaded.url,
+  };
 }
 
-export async function drawDebugBoundingBoxes(source: string | File | Blob, boxes: DetectedBoundingBox[]): Promise<string> {
+export async function drawDebugBoundingBoxes(
+  source: string | File | Blob,
+  boxes: DetectedBoundingBox[],
+): Promise<string> {
   const loaded = await loadImage(source);
   const w = loaded.image.naturalWidth || loaded.image.width;
   const h = loaded.image.naturalHeight || loaded.image.height;
-  const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext("2d");
   if (!ctx) return loaded.url;
   ctx.drawImage(loaded.image, 0, 0, w, h);
   for (const b of boxes) {
-    ctx.lineWidth = 2; ctx.strokeStyle = b.color; ctx.fillStyle = `${b.color}20`;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = b.color;
+    ctx.fillStyle = `${b.color}20`;
     ctx.fillRect(b.bbox.x0, b.bbox.y0, b.bbox.x1 - b.bbox.x0, b.bbox.y1 - b.bbox.y0);
     ctx.strokeRect(b.bbox.x0, b.bbox.y0, b.bbox.x1 - b.bbox.x0, b.bbox.y1 - b.bbox.y0);
   }
@@ -251,8 +362,6 @@ async function read(worker: Worker, dataUrl: string, psm: PSM): Promise<string> 
 }
 
 async function readPhoneNumber(worker: Worker, dataUrl: string): Promise<string> {
-  // Segunda passagem exclusiva do celular: uma única linha e somente caracteres numéricos.
-  // Em testes com o print de referência isso preserva corretamente o DDD (92).
   await worker.setParameters({
     tessedit_pageseg_mode: PSM.SINGLE_LINE,
     tessedit_char_whitelist: "0123456789()+-., ",
@@ -262,95 +371,180 @@ async function readPhoneNumber(worker: Worker, dataUrl: string): Promise<string>
   return lines(r.data.text ?? "").join("\n");
 }
 
-export async function performCasaDoAcoOCR(source: string | File | Blob, onProgress?: (progress: number) => void): Promise<ParsedOCRResult> {
+export async function performCasaDoAcoOCR(
+  source: string | File | Blob,
+  onProgress?: (progress: number) => void,
+): Promise<ParsedOCRResult> {
   let worker: Worker | null = null;
   let loaded: Awaited<ReturnType<typeof loadImage>> | null = null;
+
   try {
     onProgress?.(5);
     loaded = await loadImage(source);
+
     const clientCrop = crop(loaded.image, ROI.client);
+    const clientNameCrop = crop(loaded.image, ROI.clientNameValue);
     const phoneCrop = crop(loaded.image, ROI.phoneValue);
     const dateCrop = crop(loaded.image, ROI.date);
     const dateFallbackCrop = crop(loaded.image, ROI.dateFallback);
     const footerCrop = crop(loaded.image, ROI.amountFooter);
     const vistaCrop = crop(loaded.image, ROI.amountVista);
 
-    let base = 10, span = 20;
-    worker = await createWorker(["por", "eng"], 1, { logger: (m) => {
-      if (m.status === "recognizing text" && typeof m.progress === "number") onProgress?.(Math.min(99, Math.round(base + m.progress * span)));
-    }});
+    let base = 10;
+    let span = 20;
+    worker = await createWorker(["por", "eng"], 1, {
+      logger: (m) => {
+        if (m.status === "recognizing text" && typeof m.progress === "number") {
+          onProgress?.(Math.min(99, Math.round(base + m.progress * span)));
+        }
+      },
+    });
 
-    base = 10; span = 20;
+    // Leitura geral do quadro "Para" serve como fallback e contexto.
+    base = 10;
+    span = 16;
     const clientText = await read(worker, clientCrop.dataUrl, PSM.SINGLE_BLOCK);
     let clientName = clientFrom(clientText);
     let phone = phoneFrom(clientText);
 
-    // A leitura dedicada tem prioridade sobre a leitura do bloco inteiro.
-    base = 30; span = 14;
+    // Leitura exclusiva da linha do nome tem prioridade.
+    base = 26;
+    span = 12;
+    const clientNameText = await read(worker, clientNameCrop.dataUrl, PSM.SINGLE_LINE);
+    const preciseClientName = clientFrom(clientNameText);
+    if (preciseClientName) clientName = preciseClientName;
+
+    // Se a linha exclusiva vier fraca, ainda tenta a âncora CPF/CNPJ do bloco completo.
+    const anchoredClientName = nameBeforeDocumentLabel(clientText);
+    if (!preciseClientName && anchoredClientName) clientName = anchoredClientName;
+
+    // Leitura dedicada do telefone.
+    base = 38;
+    span = 12;
     const phoneText = await readPhoneNumber(worker, phoneCrop.dataUrl);
     const precisePhone = phoneFrom(phoneText);
     if (precisePhone) phone = precisePhone;
 
-    base = 44; span = 16;
+    base = 50;
+    span = 14;
     let dateText = await read(worker, dateCrop.dataUrl, PSM.SINGLE_LINE);
     let budgetDate = dateFrom(dateText);
     let dateBox = dateCrop.bbox;
     if (!budgetDate) {
-      base = 54; span = 8;
+      base = 58;
+      span = 7;
       dateText += `\n${await read(worker, dateFallbackCrop.dataUrl, PSM.SPARSE_TEXT)}`;
       budgetDate = dateFrom(dateText);
       dateBox = dateFallbackCrop.bbox;
     }
 
-    base = 62; span = 22;
+    base = 65;
+    span = 20;
     const footerText = await read(worker, footerCrop.dataUrl, PSM.SINGLE_BLOCK);
     let amount = amountFrom(footerText);
     let amountText = footerText;
     let amountBox = footerCrop.bbox;
     let vistaText = "";
     if (!amount.formatted) {
-      base = 84; span = 14;
+      base = 85;
+      span = 13;
       vistaText = await read(worker, vistaCrop.dataUrl, PSM.SINGLE_LINE);
       amount = amountFrom(vistaText);
       amountText = vistaText;
       amountBox = vistaCrop.bbox;
     }
 
-    const rawText = `[CLIENTE]\n${clientText}\n[CELULAR — LEITURA EXCLUSIVA]\n${phoneText}\n[DATA]\n${dateText}\n[VALOR TOTAL]\n${footerText}\n[VALOR À VISTA]\n${vistaText}`;
+    const rawText = `[CLIENTE — BLOCO]\n${clientText}\n[CLIENTE — LINHA EXCLUSIVA]\n${clientNameText}\n[CELULAR — LEITURA EXCLUSIVA]\n${phoneText}\n[DATA]\n${dateText}\n[VALOR TOTAL]\n${footerText}\n[VALOR À VISTA]\n${vistaText}`;
+
     if (!clientName || !phone || !budgetDate || !amount.formatted) {
       const fallback = parseCasaDoAcoTemplate(rawText);
       clientName ||= fallback.clientName;
       phone ||= fallback.phone;
       budgetDate ||= fallback.budgetDate;
-      if (!amount.formatted && fallback.budgetAmount) amount = { formatted: fallback.budgetAmount, numeric: fallback.numericAmount, raw: rawText };
+      if (!amount.formatted && fallback.budgetAmount) {
+        amount = { formatted: fallback.budgetAmount, numeric: fallback.numericAmount, raw: rawText };
+      }
     }
 
     const boxes: DetectedBoundingBox[] = [];
-    if (clientName) boxes.push({ field: "client", label: "Cliente", color: "#2563eb", bbox: clientCrop.bbox, value: clientName });
-    if (phone) boxes.push({ field: "phone", label: "Celular", color: "#0ea5e9", bbox: phoneCrop.bbox, value: phone });
-    if (budgetDate) boxes.push({ field: "date", label: "Data", color: "#f97316", bbox: dateBox, value: budgetDate });
-    if (amount.formatted) boxes.push({ field: "budget", label: "Valor", color: "#10b981", bbox: amountBox, value: `R$ ${amount.formatted}` });
+    if (clientName) {
+      boxes.push({ field: "client", label: "Cliente", color: "#2563eb", bbox: clientNameCrop.bbox, value: clientName });
+    }
+    if (phone) {
+      boxes.push({ field: "phone", label: "Celular", color: "#0ea5e9", bbox: phoneCrop.bbox, value: phone });
+    }
+    if (budgetDate) {
+      boxes.push({ field: "date", label: "Data", color: "#f97316", bbox: dateBox, value: budgetDate });
+    }
+    if (amount.formatted) {
+      boxes.push({ field: "budget", label: "Valor", color: "#10b981", bbox: amountBox, value: `R$ ${amount.formatted}` });
+    }
 
     const result: ParsedOCRResult = {
-      clientName, phone, budgetAmount: amount.formatted, numericAmount: amount.numeric, budgetDate, rawText,
-      fieldsDetected: { clientName: !!clientName, phone: !!phone, budgetAmount: !!amount.formatted, budgetDate: !!budgetDate },
+      clientName,
+      phone,
+      budgetAmount: amount.formatted,
+      numericAmount: amount.numeric,
+      budgetDate,
+      rawText,
+      fieldsDetected: {
+        clientName: !!clientName,
+        phone: !!phone,
+        budgetAmount: !!amount.formatted,
+        budgetDate: !!budgetDate,
+      },
       regionLogs: [
-        log("Região fixa do cliente", "Cliente", clientText, clientName, "Nome lido no quadro Para.", "Cliente não identificado."),
-        log("Região exclusiva do celular", "Celular", phoneText || clientText, phone, "Telefone relido isoladamente com OCR numérico.", "Celular não identificado."),
-        log("Região fixa da data", "Data", dateText, budgetDate, "Data lida no quadro superior direito.", "Data não identificada."),
-        log("Região fixa do valor", "Valor", amountText, amount.formatted ? `R$ ${amount.formatted}` : "", "Valor lido no rodapé; linha Valor à Vista é reserva.", "Valor não identificado."),
+        log(
+          "Região exclusiva do nome",
+          "Cliente",
+          clientNameText || clientText,
+          clientName,
+          "Nome relido isoladamente na primeira linha do quadro Para.",
+          "Cliente não identificado.",
+        ),
+        log(
+          "Região exclusiva do celular",
+          "Celular",
+          phoneText || clientText,
+          phone,
+          "Telefone relido isoladamente com OCR numérico.",
+          "Celular não identificado.",
+        ),
+        log(
+          "Região fixa da data",
+          "Data",
+          dateText,
+          budgetDate,
+          "Data lida no quadro superior direito.",
+          "Data não identificada.",
+        ),
+        log(
+          "Região fixa do valor",
+          "Valor",
+          amountText,
+          amount.formatted ? `R$ ${amount.formatted}` : "",
+          "Valor lido no rodapé; linha Valor à Vista é reserva.",
+          "Valor não identificado.",
+        ),
       ],
       detectedBoxes: boxes,
     };
+
     if (boxes.length) result.debugImageUrl = await drawDebugBoundingBoxes(loaded.url, boxes);
     onProgress?.(100);
     return result;
   } catch (error) {
     console.error("Erro no OCR Casa do Aço:", error);
     return {
-      clientName: "", phone: "", budgetAmount: "", numericAmount: 0, budgetDate: "", rawText: "",
+      clientName: "",
+      phone: "",
+      budgetAmount: "",
+      numericAmount: 0,
+      budgetDate: "",
+      rawText: "",
       fieldsDetected: { clientName: false, phone: false, budgetAmount: false, budgetDate: false },
-      regionLogs: [log("OCR", "Leitura", "", "", "", "Erro ao processar o print.")], detectedBoxes: [],
+      regionLogs: [log("OCR", "Leitura", "", "", "", "Erro ao processar o print.")],
+      detectedBoxes: [],
     };
   } finally {
     if (worker) await worker.terminate();
