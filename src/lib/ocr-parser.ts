@@ -41,6 +41,8 @@ type Worker = Awaited<ReturnType<typeof createWorker>>;
 // Usar regiões pequenas evita misturar telefone/data com outras colunas da página.
 const ROI = {
   client: { x: 0.045, y: 0.195, width: 0.63, height: 0.145 },
+  // Área exclusiva do número depois de "Celular:". A leitura isolada evita confundir 9 com 8 no DDD.
+  phoneValue: { x: 0.095, y: 0.272, width: 0.26, height: 0.047 },
   date: { x: 0.883, y: 0.283, width: 0.096, height: 0.036 },
   dateFallback: { x: 0.69, y: 0.215, width: 0.30, height: 0.13 },
   amountFooter: { x: 0.72, y: 0.88, width: 0.27, height: 0.115 },
@@ -205,6 +207,8 @@ function crop(image: HTMLImageElement, roi: RatioRect): { dataUrl: string; bbox:
   canvas.height = Math.round(sh * scale);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return { dataUrl: image.src, bbox };
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(image, bbox.x0, bbox.y0, sw, sh, 0, 0, canvas.width, canvas.height);
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 0; i < img.data.length; i += 4) {
@@ -241,8 +245,20 @@ export async function drawDebugBoundingBoxes(source: string | File | Blob, boxes
 }
 
 async function read(worker: Worker, dataUrl: string, psm: PSM): Promise<string> {
-  await worker.setParameters({ tessedit_pageseg_mode: psm });
+  await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: "" });
   const r = await worker.recognize(dataUrl);
+  return lines(r.data.text ?? "").join("\n");
+}
+
+async function readPhoneNumber(worker: Worker, dataUrl: string): Promise<string> {
+  // Segunda passagem exclusiva do celular: uma única linha e somente caracteres numéricos.
+  // Em testes com o print de referência isso preserva corretamente o DDD (92).
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    tessedit_char_whitelist: "0123456789()+-., ",
+  });
+  const r = await worker.recognize(dataUrl);
+  await worker.setParameters({ tessedit_char_whitelist: "" });
   return lines(r.data.text ?? "").join("\n");
 }
 
@@ -253,6 +269,7 @@ export async function performCasaDoAcoOCR(source: string | File | Blob, onProgre
     onProgress?.(5);
     loaded = await loadImage(source);
     const clientCrop = crop(loaded.image, ROI.client);
+    const phoneCrop = crop(loaded.image, ROI.phoneValue);
     const dateCrop = crop(loaded.image, ROI.date);
     const dateFallbackCrop = crop(loaded.image, ROI.dateFallback);
     const footerCrop = crop(loaded.image, ROI.amountFooter);
@@ -263,23 +280,29 @@ export async function performCasaDoAcoOCR(source: string | File | Blob, onProgre
       if (m.status === "recognizing text" && typeof m.progress === "number") onProgress?.(Math.min(99, Math.round(base + m.progress * span)));
     }});
 
-    base = 10; span = 25;
+    base = 10; span = 20;
     const clientText = await read(worker, clientCrop.dataUrl, PSM.SINGLE_BLOCK);
     let clientName = clientFrom(clientText);
     let phone = phoneFrom(clientText);
 
-    base = 36; span = 18;
+    // A leitura dedicada tem prioridade sobre a leitura do bloco inteiro.
+    base = 30; span = 14;
+    const phoneText = await readPhoneNumber(worker, phoneCrop.dataUrl);
+    const precisePhone = phoneFrom(phoneText);
+    if (precisePhone) phone = precisePhone;
+
+    base = 44; span = 16;
     let dateText = await read(worker, dateCrop.dataUrl, PSM.SINGLE_LINE);
     let budgetDate = dateFrom(dateText);
     let dateBox = dateCrop.bbox;
     if (!budgetDate) {
-      base = 50; span = 9;
+      base = 54; span = 8;
       dateText += `\n${await read(worker, dateFallbackCrop.dataUrl, PSM.SPARSE_TEXT)}`;
       budgetDate = dateFrom(dateText);
       dateBox = dateFallbackCrop.bbox;
     }
 
-    base = 60; span = 24;
+    base = 62; span = 22;
     const footerText = await read(worker, footerCrop.dataUrl, PSM.SINGLE_BLOCK);
     let amount = amountFrom(footerText);
     let amountText = footerText;
@@ -293,7 +316,7 @@ export async function performCasaDoAcoOCR(source: string | File | Blob, onProgre
       amountBox = vistaCrop.bbox;
     }
 
-    const rawText = `[CLIENTE/CELULAR]\n${clientText}\n[DATA]\n${dateText}\n[VALOR TOTAL]\n${footerText}\n[VALOR À VISTA]\n${vistaText}`;
+    const rawText = `[CLIENTE]\n${clientText}\n[CELULAR — LEITURA EXCLUSIVA]\n${phoneText}\n[DATA]\n${dateText}\n[VALOR TOTAL]\n${footerText}\n[VALOR À VISTA]\n${vistaText}`;
     if (!clientName || !phone || !budgetDate || !amount.formatted) {
       const fallback = parseCasaDoAcoTemplate(rawText);
       clientName ||= fallback.clientName;
@@ -304,7 +327,7 @@ export async function performCasaDoAcoOCR(source: string | File | Blob, onProgre
 
     const boxes: DetectedBoundingBox[] = [];
     if (clientName) boxes.push({ field: "client", label: "Cliente", color: "#2563eb", bbox: clientCrop.bbox, value: clientName });
-    if (phone) boxes.push({ field: "phone", label: "Celular", color: "#0ea5e9", bbox: clientCrop.bbox, value: phone });
+    if (phone) boxes.push({ field: "phone", label: "Celular", color: "#0ea5e9", bbox: phoneCrop.bbox, value: phone });
     if (budgetDate) boxes.push({ field: "date", label: "Data", color: "#f97316", bbox: dateBox, value: budgetDate });
     if (amount.formatted) boxes.push({ field: "budget", label: "Valor", color: "#10b981", bbox: amountBox, value: `R$ ${amount.formatted}` });
 
@@ -313,7 +336,7 @@ export async function performCasaDoAcoOCR(source: string | File | Blob, onProgre
       fieldsDetected: { clientName: !!clientName, phone: !!phone, budgetAmount: !!amount.formatted, budgetDate: !!budgetDate },
       regionLogs: [
         log("Região fixa do cliente", "Cliente", clientText, clientName, "Nome lido no quadro Para.", "Cliente não identificado."),
-        log("Região fixa do celular", "Celular", clientText, phone, "Telefone lido no quadro Para.", "Celular não identificado."),
+        log("Região exclusiva do celular", "Celular", phoneText || clientText, phone, "Telefone relido isoladamente com OCR numérico.", "Celular não identificado."),
         log("Região fixa da data", "Data", dateText, budgetDate, "Data lida no quadro superior direito.", "Data não identificada."),
         log("Região fixa do valor", "Valor", amountText, amount.formatted ? `R$ ${amount.formatted}` : "", "Valor lido no rodapé; linha Valor à Vista é reserva.", "Valor não identificado."),
       ],
