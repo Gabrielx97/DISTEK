@@ -42,16 +42,15 @@ type RatioRect = { x: number; y: number; width: number; height: number };
 type Box = { x0: number; y0: number; x1: number; y1: number };
 type Worker = Awaited<ReturnType<typeof createWorker>>;
 
-// Regiões do modelo padrão Casa do Aço.
-// O nome tem margem extra à esquerda para nunca cortar a primeira letra.
+// Todas as regiões são relativas À FOLHA do orçamento, não à imagem inteira.
 const ROI = {
   client: { x: 0.035, y: 0.19, width: 0.65, height: 0.155 },
-  clientNameValue: { x: 0.02, y: 0.218, width: 0.65, height: 0.036 },
-  phoneValue: { x: 0.095, y: 0.272, width: 0.26, height: 0.047 },
-  date: { x: 0.883, y: 0.283, width: 0.096, height: 0.036 },
-  dateFallback: { x: 0.69, y: 0.215, width: 0.30, height: 0.13 },
-  amountFooter: { x: 0.72, y: 0.88, width: 0.27, height: 0.115 },
-  amountVista: { x: 0.045, y: 0.64, width: 0.91, height: 0.105 },
+  clientNameValue: { x: 0.02, y: 0.215, width: 0.66, height: 0.045 },
+  phoneValue: { x: 0.07, y: 0.275, width: 0.34, height: 0.05 },
+  date: { x: 0.82, y: 0.275, width: 0.17, height: 0.055 },
+  dateFallback: { x: 0.67, y: 0.21, width: 0.32, height: 0.14 },
+  amountFooter: { x: 0.70, y: 0.875, width: 0.29, height: 0.12 },
+  amountVista: { x: 0.04, y: 0.63, width: 0.92, height: 0.12 },
 } satisfies Record<string, RatioRect>;
 
 const lines = (text: string) =>
@@ -80,86 +79,54 @@ function cleanClientCandidate(value: string): string {
     const digits = (token.match(/\d/g) || []).length;
     return letters > 0 && digits === 0;
   });
-
-  if (validTokens.length > 0) s = validTokens.join(" ");
+  if (validTokens.length) s = validTokens.join(" ");
 
   const letters = (s.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
   if (letters < 2) return "";
-  if (/^(?:Para|CPF|CNPJ|Celular|Telefone|Fone|WhatsApp|Data|Proposta|Vendedor)\b/i.test(s)) return "";
-  return s.trim();
-}
-
-// No orçamento Casa do Aço, o nome aparece imediatamente antes de CPF/CNPJ.
-// Pegamos a sequência alfabética final, ignorando sujeira que o OCR possa ler antes.
-function nameBeforeDocumentLabel(text: string): string {
-  for (const row of lines(text)) {
-    const docMatch = row.match(/\b(?:CPF|CNPJ)\b/i);
-    if (!docMatch || docMatch.index === undefined) continue;
-
-    const before = row.slice(0, docMatch.index).trim();
-    const rawTokens = before.split(/\s+/).filter(Boolean);
-
-    const trailing: string[] = [];
-    for (let i = rawTokens.length - 1; i >= 0 && trailing.length < 8; i--) {
-      const cleaned = rawTokens[i]!.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ&.'\-]/g, "");
-      if (!cleaned || !/^[A-Za-zÀ-ÖØ-öø-ÿ&.'\-]+$/.test(cleaned)) {
-        if (trailing.length) break;
-        continue;
-      }
-
-      // Quando já temos palavras de nome, um token curto minúsculo costuma ser sujeira OCR.
-      if (trailing.length > 0 && cleaned.length <= 2 && cleaned !== cleaned.toUpperCase()) break;
-      trailing.unshift(cleaned);
-    }
-
-    // Prefere a sequência final em maiúsculas, típica deste documento.
-    const upperTail: string[] = [];
-    for (let i = trailing.length - 1; i >= 0; i--) {
-      const token = trailing[i]!;
-      const letters = (token.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
-      if (letters >= 2 && token === token.toUpperCase()) upperTail.unshift(token);
-      else if (upperTail.length) break;
-    }
-
-    const candidate = cleanClientCandidate((upperTail.length ? upperTail : trailing).join(" "));
-    if (candidate) return candidate;
-  }
-  return "";
+  if (/^(?:Para|CPF|CNPJ|Celular|Telefone|Fone|WhatsApp|Data|Proposta|Vendedor|Itens?)\b/i.test(s)) return "";
+  return s;
 }
 
 function clientFrom(text: string): string {
-  const anchored = nameBeforeDocumentLabel(text);
-  if (anchored) return anchored;
-
   const all = lines(text);
-  const bad = /^(?:para|cpf|cnpj|celular|telefone|fone|whatsapp|data|proposta|vendedor|n[uú]mero\s+da\s+proposta)\b/i;
+  if (!all.length) return "";
 
-  const plausible = (v: string) => {
-    const s = cleanClientCandidate(v);
-    if (!s || bad.test(s)) return "";
-    const letters = (s.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
-    return letters >= 2 ? s : "";
-  };
+  for (const row of all) {
+    const m = row.match(/\b(?:CPF|CNPJ)\b/i);
+    if (m?.index !== undefined) {
+      const before = cleanClientCandidate(row.slice(0, m.index));
+      if (before) return before;
+    }
+  }
+
+  for (let i = 1; i < all.length; i++) {
+    if (/^(?:CPF|CNPJ)\b/i.test(all[i] ?? "")) {
+      const previous = cleanClientCandidate(all[i - 1] ?? "");
+      if (previous) return previous;
+    }
+  }
 
   for (let i = 0; i < all.length; i++) {
     const m = (all[i] ?? "").match(/^Para\b\s*[:=\-]?\s*(.*)$/i);
     if (!m) continue;
-
-    const same = plausible(m[1] ?? "");
+    const same = cleanClientCandidate(m[1] ?? "");
     if (same) return same;
-
     for (let j = i + 1; j < Math.min(all.length, i + 4); j++) {
-      if (/^(?:CPF|CNPJ|Celular|Telefone|Fone|WhatsApp)\b/i.test(all[j] ?? "")) break;
-      const next = plausible(all[j] ?? "");
-      if (next) return next;
+      const row = all[j] ?? "";
+      if (/^(?:CPF|CNPJ|Celular|Telefone|Fone|WhatsApp)\b/i.test(row)) break;
+      const candidate = cleanClientCandidate(row);
+      if (candidate) return candidate;
     }
   }
 
-  for (const row of all) {
-    const v = plausible(row);
-    if (v) return v;
-  }
-  return "";
+  const candidates = all
+    .map(cleanClientCandidate)
+    .filter((v) => v.length >= 3 && !/\d/.test(v));
+  const upper = candidates.find((v) => {
+    const letters = v.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, "");
+    return letters.length >= 3 && letters === letters.toUpperCase();
+  });
+  return upper || candidates[0] || "";
 }
 
 function phoneDigits(raw: string): string {
@@ -178,11 +145,13 @@ export function formatBrazilianPhone(raw: string): string {
 function phoneFrom(text: string): string {
   const all = lines(text);
   const marked = all.filter((v) => /\b(?:Celular|Telefone|Fone|WhatsApp|Tel)\b/i.test(v));
+  const ordered = [...marked, ...all.filter((v) => !marked.includes(v))];
 
-  for (const row of [...marked, ...all.filter((v) => !marked.includes(v))]) {
+  for (const row of ordered) {
     const part = row.replace(/^.*?\b(?:Celular|Telefone|Fone|WhatsApp|Tel)\b\s*[:=\-]?\s*/i, "");
-    const m = numericOCR(part).match(/(?:\+?55\D*)?\(?\d{2}\)?\D*\d{4,5}\D*\d{4}/);
-    const formatted = m ? formatBrazilianPhone(m[0]) : formatBrazilianPhone(part);
+    const normalized = numericOCR(part);
+    const m = normalized.match(/(?:\+?55\D*)?\(?\d{2}\)?\D*\d{4,5}\D*\d{4}/);
+    const formatted = m ? formatBrazilianPhone(m[0]) : formatBrazilianPhone(normalized);
     if (formatted) return formatted;
   }
   return "";
@@ -205,9 +174,7 @@ export function extractAndValidateDate(raw: string): string {
     month > 12 ||
     day < 1 ||
     day > new Date(year, month, 0).getDate()
-  ) {
-    return "";
-  }
+  ) return "";
 
   return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
 }
@@ -226,9 +193,8 @@ function moneyNumber(raw: string): number {
     .replace(/[^\d.,]/g, "");
   const pos = Math.max(s.lastIndexOf(","), s.lastIndexOf("."));
   if (pos <= 0 || s.length - pos - 1 !== 2) return 0;
-
-  const value = Number(`${s.slice(0, pos).replace(/[.,]/g, "")}.${s.slice(pos + 1)}`);
-  return Number.isFinite(value) ? value : 0;
+  const n = Number(`${s.slice(0, pos).replace(/[.,]/g, "")}.${s.slice(pos + 1)}`);
+  return Number.isFinite(n) ? n : 0;
 }
 
 function amountFrom(text: string): { formatted: string; numeric: number; raw: string } {
@@ -236,23 +202,19 @@ function amountFrom(text: string): { formatted: string; numeric: number; raw: st
   const priority = all.filter((v) =>
     /\b(?:Valor\s+(?:a|à)\s+Vista|Valor\s+Total|Total\s+da\s+Proposta|Pre[cç]o\s+total)\b/i.test(v),
   );
+  const ordered = [...priority, ...all.filter((v) => !priority.includes(v))];
 
-  for (const row of [...priority, ...all.filter((v) => !priority.includes(v))]) {
+  for (const row of ordered) {
     const matches = numericOCR(row).match(/\b\d{1,3}(?:[.\s]\d{3})*[,.]\d{2}\b|\b\d+[,.]\d{2}\b/g) ?? [];
     const values = matches.map(moneyNumber).filter((v) => v > 0 && v < 100_000_000);
     if (!values.length) continue;
-
     const n = Math.max(...values);
     return {
-      formatted: n.toLocaleString("pt-BR", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }),
+      formatted: n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
       numeric: n,
       raw: row,
     };
   }
-
   return { formatted: "", numeric: 0, raw: "" };
 }
 
@@ -265,14 +227,7 @@ function log(
   fail: string,
 ): RegionLogItem {
   return value
-    ? {
-        regionName,
-        label,
-        rawTextFound: raw || "(vazio)",
-        extractedValue: value,
-        status: "success",
-        notes: ok,
-      }
+    ? { regionName, label, rawTextFound: raw || "(vazio)", extractedValue: value, status: "success", notes: ok }
     : {
         regionName,
         label,
@@ -306,26 +261,10 @@ export function parseCasaDoAcoTemplate(text: string): ParsedOCRResult {
     regionLogs: [
       log("Texto — cliente", "Cliente", text, clientName, "Cliente identificado.", "Cliente não localizado."),
       log("Texto — celular", "Celular", text, phone, "Telefone validado.", "Celular não localizado."),
-      log("Texto — data", "Data", text, budgetDate, "Data DD/MM/AAAA validada.", "Data não localizada."),
-      log(
-        "Texto — valor",
-        "Valor",
-        amount.raw || text,
-        amount.formatted ? `R$ ${amount.formatted}` : "",
-        "Valor identificado.",
-        "Valor não localizado.",
-      ),
+      log("Texto — data", "Data", text, budgetDate, "Data validada.", "Data não localizada."),
+      log("Texto — valor", "Valor", amount.raw || text, amount.formatted ? `R$ ${amount.formatted}` : "", "Valor identificado.", "Valor não localizado."),
     ],
     detectedBoxes: [],
-  };
-}
-
-function px(roi: RatioRect, width: number, height: number): Box {
-  return {
-    x0: Math.max(0, Math.round(roi.x * width)),
-    y0: Math.max(0, Math.round(roi.y * height)),
-    x1: Math.min(width, Math.round((roi.x + roi.width) * width)),
-    y1: Math.min(height, Math.round((roi.y + roi.height) * height)),
   };
 }
 
@@ -333,7 +272,6 @@ async function loadImage(
   source: string | File | Blob,
 ): Promise<{ image: HTMLImageElement; url: string; revoke: boolean }> {
   const url = typeof source === "string" ? source : URL.createObjectURL(source);
-
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
@@ -343,18 +281,128 @@ async function loadImage(
   });
 }
 
-function crop(image: HTMLImageElement, roi: RatioRect): { dataUrl: string; bbox: Box } {
+function longestRun(flags: boolean[]): { start: number; end: number } | null {
+  let bestStart = -1;
+  let bestEnd = -1;
+  let currentStart = -1;
+
+  for (let i = 0; i <= flags.length; i++) {
+    const on = i < flags.length && flags[i] === true;
+    if (on && currentStart === -1) currentStart = i;
+    if ((!on || i === flags.length) && currentStart !== -1) {
+      const end = i - 1;
+      if (bestStart === -1 || end - currentStart > bestEnd - bestStart) {
+        bestStart = currentStart;
+        bestEnd = end;
+      }
+      currentStart = -1;
+    }
+  }
+
+  return bestStart >= 0 ? { start: bestStart, end: bestEnd } : null;
+}
+
+// Detecta automaticamente a folha clara dentro do print.
+function detectDocumentBox(image: HTMLImageElement): Box {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
-  const bbox = px(roi, width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx || width < 20 || height < 20) return { x0: 0, y0: 0, x1: width, y1: height };
+
+  ctx.drawImage(image, 0, 0, width, height);
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const stepX = Math.max(1, Math.floor(width / 500));
+  const stepY = Math.max(1, Math.floor(height / 700));
+
+  const colFlags = new Array<boolean>(width).fill(false);
+  const rowFlags = new Array<boolean>(height).fill(false);
+
+  for (let x = 0; x < width; x += stepX) {
+    let light = 0;
+    let total = 0;
+    for (let y = 0; y < height; y += stepY) {
+      const i = (y * width + x) * 4;
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      if (lum > 190) light++;
+      total++;
+    }
+    const value = total > 0 && light / total > 0.32;
+    for (let k = x; k < Math.min(width, x + stepX); k++) colFlags[k] = value;
+  }
+
+  for (let y = 0; y < height; y += stepY) {
+    let light = 0;
+    let total = 0;
+    for (let x = 0; x < width; x += stepX) {
+      const i = (y * width + x) * 4;
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+      if (lum > 190) light++;
+      total++;
+    }
+    const value = total > 0 && light / total > 0.32;
+    for (let k = y; k < Math.min(height, y + stepY); k++) rowFlags[k] = value;
+  }
+
+  const xr = longestRun(colFlags);
+  const yr = longestRun(rowFlags);
+  if (!xr || !yr) return { x0: 0, y0: 0, x1: width, y1: height };
+
+  const detectedWidth = xr.end - xr.start + 1;
+  const detectedHeight = yr.end - yr.start + 1;
+  if (detectedWidth < width * 0.45 || detectedHeight < height * 0.45) {
+    return { x0: 0, y0: 0, x1: width, y1: height };
+  }
+
+  const pad = Math.max(1, Math.round(Math.min(width, height) * 0.005));
+  return {
+    x0: Math.max(0, xr.start - pad),
+    y0: Math.max(0, yr.start - pad),
+    x1: Math.min(width, xr.end + 1 + pad),
+    y1: Math.min(height, yr.end + 1 + pad),
+  };
+}
+
+function boxFromRatio(roi: RatioRect, documentBox: Box): Box {
+  const docW = Math.max(1, documentBox.x1 - documentBox.x0);
+  const docH = Math.max(1, documentBox.y1 - documentBox.y0);
+  return {
+    x0: Math.round(documentBox.x0 + roi.x * docW),
+    y0: Math.round(documentBox.y0 + roi.y * docH),
+    x1: Math.round(documentBox.x0 + (roi.x + roi.width) * docW),
+    y1: Math.round(documentBox.y0 + (roi.y + roi.height) * docH),
+  };
+}
+
+function crop(
+  image: HTMLImageElement,
+  roi: RatioRect,
+  documentBox: Box,
+): { dataUrl: string; bbox: Box } {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const raw = boxFromRatio(roi, documentBox);
+  const bbox: Box = {
+    x0: Math.max(0, Math.min(width - 1, raw.x0)),
+    y0: Math.max(0, Math.min(height - 1, raw.y0)),
+    x1: Math.max(1, Math.min(width, raw.x1)),
+    y1: Math.max(1, Math.min(height, raw.y1)),
+  };
+
   const sw = Math.max(1, bbox.x1 - bbox.x0);
   const sh = Math.max(1, bbox.y1 - bbox.y0);
-  const scale = Math.max(2.5, Math.min(8, 1200 / sw));
-
+  const scale = Math.max(3, Math.min(9, 1300 / sw));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(sw * scale);
   canvas.height = Math.round(sh * scale);
-
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return { dataUrl: image.src, bbox };
 
@@ -364,8 +412,8 @@ function crop(image: HTMLImageElement, roi: RatioRect): { dataUrl: string; bbox:
 
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 0; i < img.data.length; i += 4) {
-    const g = img.data[i]! * 0.299 + img.data[i + 1]! * 0.587 + img.data[i + 2]! * 0.114;
-    const v = g > 232 ? 255 : Math.max(0, Math.min(255, (g - 128) * 1.9 + 128));
+    const g = (img.data[i] ?? 0) * 0.299 + (img.data[i + 1] ?? 0) * 0.587 + (img.data[i + 2] ?? 0) * 0.114;
+    const v = g > 235 ? 255 : Math.max(0, Math.min(255, (g - 128) * 1.75 + 128));
     img.data[i] = v;
     img.data[i + 1] = v;
     img.data[i + 2] = v;
@@ -379,12 +427,12 @@ export async function preprocessCasaDoAcoDocument(
   source: string | File | Blob,
 ): Promise<{ dataUrl: string; width: number; height: number; rawUrl: string }> {
   const loaded = await loadImage(source);
-  const prepared = crop(loaded.image, { x: 0, y: 0, width: 1, height: 1 });
-
+  const documentBox = detectDocumentBox(loaded.image);
+  const prepared = crop(loaded.image, { x: 0, y: 0, width: 1, height: 1 }, documentBox);
   return {
     dataUrl: prepared.dataUrl,
-    width: loaded.image.naturalWidth || loaded.image.width,
-    height: loaded.image.naturalHeight || loaded.image.height,
+    width: documentBox.x1 - documentBox.x0,
+    height: documentBox.y1 - documentBox.y0,
     rawUrl: loaded.url,
   };
 }
@@ -394,16 +442,15 @@ export async function drawDebugBoundingBoxes(
   boxes: DetectedBoundingBox[],
 ): Promise<string> {
   const loaded = await loadImage(source);
-  const w = loaded.image.naturalWidth || loaded.image.width;
-  const h = loaded.image.naturalHeight || loaded.image.height;
-
+  const width = loaded.image.naturalWidth || loaded.image.width;
+  const height = loaded.image.naturalHeight || loaded.image.height;
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return loaded.url;
 
-  ctx.drawImage(loaded.image, 0, 0, w, h);
+  ctx.drawImage(loaded.image, 0, 0, width, height);
   for (const b of boxes) {
     ctx.lineWidth = 2;
     ctx.strokeStyle = b.color;
@@ -418,10 +465,7 @@ export async function drawDebugBoundingBoxes(
 }
 
 async function read(worker: Worker, dataUrl: string, psm: PSM): Promise<string> {
-  await worker.setParameters({
-    tessedit_pageseg_mode: psm,
-    tessedit_char_whitelist: "",
-  });
+  await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: "" });
   const r = await worker.recognize(dataUrl);
   return lines(r.data.text ?? "").join("\n");
 }
@@ -444,19 +488,20 @@ export async function performCasaDoAcoOCR(
   let loaded: Awaited<ReturnType<typeof loadImage>> | null = null;
 
   try {
-    onProgress?.(5);
+    onProgress?.(4);
     loaded = await loadImage(source);
+    const documentBox = detectDocumentBox(loaded.image);
 
-    const clientCrop = crop(loaded.image, ROI.client);
-    const clientNameCrop = crop(loaded.image, ROI.clientNameValue);
-    const phoneCrop = crop(loaded.image, ROI.phoneValue);
-    const dateCrop = crop(loaded.image, ROI.date);
-    const dateFallbackCrop = crop(loaded.image, ROI.dateFallback);
-    const footerCrop = crop(loaded.image, ROI.amountFooter);
-    const vistaCrop = crop(loaded.image, ROI.amountVista);
+    const clientCrop = crop(loaded.image, ROI.client, documentBox);
+    const clientNameCrop = crop(loaded.image, ROI.clientNameValue, documentBox);
+    const phoneCrop = crop(loaded.image, ROI.phoneValue, documentBox);
+    const dateCrop = crop(loaded.image, ROI.date, documentBox);
+    const dateFallbackCrop = crop(loaded.image, ROI.dateFallback, documentBox);
+    const footerCrop = crop(loaded.image, ROI.amountFooter, documentBox);
+    const vistaCrop = crop(loaded.image, ROI.amountVista, documentBox);
 
-    let base = 10;
-    let span = 20;
+    let base = 8;
+    let span = 18;
     worker = await createWorker(["por", "eng"], 1, {
       logger: (m) => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
@@ -465,10 +510,8 @@ export async function performCasaDoAcoOCR(
       },
     });
 
-    // PRIORIDADE DO NOME: primeiro o bloco completo, que contém a âncora CPF/CNPJ.
-    // A linha estreita nunca substitui um nome que já foi encontrado corretamente.
-    base = 10;
-    span = 16;
+    base = 8;
+    span = 18;
     const clientText = await read(worker, clientCrop.dataUrl, PSM.SINGLE_BLOCK);
     let clientName = clientFrom(clientText);
     let phone = phoneFrom(clientText);
@@ -476,16 +519,7 @@ export async function performCasaDoAcoOCR(
     base = 26;
     span = 12;
     const clientNameText = await read(worker, clientNameCrop.dataUrl, PSM.SINGLE_LINE);
-    const preciseClientName = clientFrom(clientNameText);
-    if (!clientName && preciseClientName) {
-      clientName = preciseClientName;
-    }
-
-    // Reforço: se o bloco completo contiver um nome antes de CPF/CNPJ, ele sempre vence.
-    const anchoredClientName = nameBeforeDocumentLabel(clientText);
-    if (anchoredClientName) {
-      clientName = anchoredClientName;
-    }
+    if (!clientName) clientName = clientFrom(clientNameText);
 
     base = 38;
     span = 12;
@@ -498,26 +532,25 @@ export async function performCasaDoAcoOCR(
     let dateText = await read(worker, dateCrop.dataUrl, PSM.SINGLE_LINE);
     let budgetDate = dateFrom(dateText);
     let dateBox = dateCrop.bbox;
-
     if (!budgetDate) {
       base = 58;
-      span = 7;
-      dateText += `\n${await read(worker, dateFallbackCrop.dataUrl, PSM.SPARSE_TEXT)}`;
+      span = 8;
+      const fallbackDateText = await read(worker, dateFallbackCrop.dataUrl, PSM.SPARSE_TEXT);
+      dateText = `${dateText}\n${fallbackDateText}`;
       budgetDate = dateFrom(dateText);
       dateBox = dateFallbackCrop.bbox;
     }
 
-    base = 65;
+    base = 66;
     span = 20;
     const footerText = await read(worker, footerCrop.dataUrl, PSM.SINGLE_BLOCK);
     let amount = amountFrom(footerText);
     let amountText = footerText;
     let amountBox = footerCrop.bbox;
     let vistaText = "";
-
     if (!amount.formatted) {
-      base = 85;
-      span = 13;
+      base = 86;
+      span = 12;
       vistaText = await read(worker, vistaCrop.dataUrl, PSM.SINGLE_LINE);
       amount = amountFrom(vistaText);
       amountText = vistaText;
@@ -525,11 +558,12 @@ export async function performCasaDoAcoOCR(
     }
 
     const rawText = [
-      "[CLIENTE — BLOCO COMPLETO]",
+      `[FOLHA DETECTADA] x=${documentBox.x0}-${documentBox.x1} y=${documentBox.y0}-${documentBox.y1}`,
+      "[CLIENTE — BLOCO]",
       clientText,
-      "[CLIENTE — LINHA RESERVA]",
+      "[CLIENTE — LINHA]",
       clientNameText,
-      "[CELULAR — LEITURA EXCLUSIVA]",
+      "[CELULAR]",
       phoneText,
       "[DATA]",
       dateText,
@@ -545,52 +579,15 @@ export async function performCasaDoAcoOCR(
       phone ||= fallback.phone;
       budgetDate ||= fallback.budgetDate;
       if (!amount.formatted && fallback.budgetAmount) {
-        amount = {
-          formatted: fallback.budgetAmount,
-          numeric: fallback.numericAmount,
-          raw: rawText,
-        };
+        amount = { formatted: fallback.budgetAmount, numeric: fallback.numericAmount, raw: rawText };
       }
     }
 
     const boxes: DetectedBoundingBox[] = [];
-    if (clientName) {
-      // Mostra o bloco completo como região do cliente para deixar clara a margem de segurança.
-      boxes.push({
-        field: "client",
-        label: "Cliente",
-        color: "#2563eb",
-        bbox: clientCrop.bbox,
-        value: clientName,
-      });
-    }
-    if (phone) {
-      boxes.push({
-        field: "phone",
-        label: "Celular",
-        color: "#0ea5e9",
-        bbox: phoneCrop.bbox,
-        value: phone,
-      });
-    }
-    if (budgetDate) {
-      boxes.push({
-        field: "date",
-        label: "Data",
-        color: "#f97316",
-        bbox: dateBox,
-        value: budgetDate,
-      });
-    }
-    if (amount.formatted) {
-      boxes.push({
-        field: "budget",
-        label: "Valor",
-        color: "#10b981",
-        bbox: amountBox,
-        value: `R$ ${amount.formatted}`,
-      });
-    }
+    if (clientName) boxes.push({ field: "client", label: "Cliente", color: "#2563eb", bbox: clientCrop.bbox, value: clientName });
+    if (phone) boxes.push({ field: "phone", label: "Celular", color: "#0ea5e9", bbox: phoneCrop.bbox, value: phone });
+    if (budgetDate) boxes.push({ field: "date", label: "Data", color: "#f97316", bbox: dateBox, value: budgetDate });
+    if (amount.formatted) boxes.push({ field: "budget", label: "Valor", color: "#10b981", bbox: amountBox, value: `R$ ${amount.formatted}` });
 
     const result: ParsedOCRResult = {
       clientName,
@@ -606,46 +603,15 @@ export async function performCasaDoAcoOCR(
         budgetDate: !!budgetDate,
       },
       regionLogs: [
-        log(
-          "Bloco completo do cliente",
-          "Cliente",
-          clientText,
-          clientName,
-          "Nome priorizado pelo bloco completo/âncora CPF-CNPJ, sem cortar a primeira letra.",
-          "Cliente não identificado.",
-        ),
-        log(
-          "Região exclusiva do celular",
-          "Celular",
-          phoneText || clientText,
-          phone,
-          "Telefone relido isoladamente com OCR numérico.",
-          "Celular não identificado.",
-        ),
-        log(
-          "Região fixa da data",
-          "Data",
-          dateText,
-          budgetDate,
-          "Data lida no quadro superior direito.",
-          "Data não identificada.",
-        ),
-        log(
-          "Região fixa do valor",
-          "Valor",
-          amountText,
-          amount.formatted ? `R$ ${amount.formatted}` : "",
-          "Valor lido no rodapé; linha Valor à Vista é reserva.",
-          "Valor não identificado.",
-        ),
+        log("Folha detectada → bloco do cliente", "Cliente", clientText, clientName, "Nome lido dentro da folha detectada automaticamente.", "Cliente não identificado."),
+        log("Folha detectada → celular", "Celular", phoneText || clientText, phone, "Telefone lido na posição correta da folha.", "Celular não identificado."),
+        log("Folha detectada → data", "Data", dateText, budgetDate, "Data lida na posição correta da folha.", "Data não identificada."),
+        log("Folha detectada → valor", "Valor", amountText, amount.formatted ? `R$ ${amount.formatted}` : "", "Valor lido na posição correta da folha.", "Valor não identificado."),
       ],
       detectedBoxes: boxes,
     };
 
-    if (boxes.length) {
-      result.debugImageUrl = await drawDebugBoundingBoxes(loaded.url, boxes);
-    }
-
+    if (boxes.length) result.debugImageUrl = await drawDebugBoundingBoxes(loaded.url, boxes);
     onProgress?.(100);
     return result;
   } catch (error) {
@@ -657,15 +623,8 @@ export async function performCasaDoAcoOCR(
       numericAmount: 0,
       budgetDate: "",
       rawText: "",
-      fieldsDetected: {
-        clientName: false,
-        phone: false,
-        budgetAmount: false,
-        budgetDate: false,
-      },
-      regionLogs: [
-        log("OCR", "Leitura", "", "", "", "Erro ao processar o print."),
-      ],
+      fieldsDetected: { clientName: false, phone: false, budgetAmount: false, budgetDate: false },
+      regionLogs: [log("OCR", "Leitura", "", "", "", "Erro ao processar o print.")],
       detectedBoxes: [],
     };
   } finally {
