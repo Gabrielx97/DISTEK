@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { CommercialFollowUpApp } from "@/components/followup/CommercialFollowUpApp";
+import { RolePreviewApp } from "@/components/followup/RolePreviewApp";
 import { FollowUpDateFilterRefiner } from "@/components/followup/FollowUpDateFilterRefiner";
 
 export const Route = createFileRoute("/")({
@@ -9,7 +9,7 @@ export const Route = createFileRoute("/")({
 function FollowUpPage() {
   return (
     <>
-      <CommercialFollowUpApp />
+      <RolePreviewApp />
       <FollowUpDateFilterRefiner />
     </>
   );
