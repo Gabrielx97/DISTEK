@@ -76,6 +76,31 @@ function patchVisibleReasons() {
   }
 }
 
+function waitForCreatedItem(beforeIds: Set<string>, customReason: string, attempt = 0) {
+  const created = readItems()
+    .filter((item) => !beforeIds.has(item.id))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+
+  if (!created) {
+    if (attempt < 20) window.setTimeout(() => waitForCreatedItem(beforeIds, customReason, attempt + 1), 100);
+    return;
+  }
+
+  const custom = readCustomReasons();
+  custom[created.id] = customReason;
+  writeCustomReasons(custom);
+
+  const items = readItems();
+  const patched = items.map((item) => item.id === created.id ? { ...item, reason: customReason } as FollowUpItem : item);
+  window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, JSON.stringify(patched));
+
+  toast.success("Motivo livre salvo", { description: customReason });
+
+  // Recarrega uma vez para o estado React nascer já com o motivo livre como valor oficial,
+  // evitando que o motivo padrão (ex.: “Vai pensar”) reapareça na tela.
+  window.setTimeout(() => window.location.reload(), 120);
+}
+
 function enhanceReasonForm() {
   const label = Array.from(document.querySelectorAll("p")).find(
     (node) => node.textContent?.trim() === "Motivo da não compra",
@@ -141,6 +166,7 @@ function enhanceReasonForm() {
         const htmlButton = button as HTMLButtonElement;
         if (htmlButton.dataset.freeReasonButton === "true") return;
         htmlButton.style.display = "none";
+        htmlButton.classList.remove("border-blue-500", "bg-blue-500/15", "text-blue-300");
       });
       freeButton!.className = "rounded-xl border border-blue-500 bg-blue-500/15 px-3 py-2 text-xs font-bold text-blue-300";
       freeWrap!.classList.remove("hidden");
@@ -161,6 +187,8 @@ function enhanceReasonForm() {
       });
       freeButton!.className = "rounded-xl border border-slate-800 px-3 py-2 text-xs font-bold text-slate-500";
       freeWrap!.classList.add("hidden");
+      const input = freeWrap!.querySelector("[data-free-reason-input]") as HTMLInputElement | null;
+      if (input) input.value = "";
       const hint = freeWrap!.querySelector("[data-free-reason-hint]") as HTMLElement | null;
       if (hint) {
         hint.textContent = "Este texto será o único motivo salvo.";
@@ -195,18 +223,7 @@ function enhanceReasonForm() {
       }
 
       const beforeIds = new Set(readItems().map((item) => item.id));
-      window.setTimeout(() => {
-        const created = readItems()
-          .filter((item) => !beforeIds.has(item.id))
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
-        if (!created) return;
-
-        const custom = readCustomReasons();
-        custom[created.id] = customReason;
-        writeCustomReasons(custom);
-        syncCustomReasonsIntoStoredItems();
-        patchVisibleReasons();
-      }, 220);
+      waitForCreatedItem(beforeIds, customReason);
     });
   }
 }
