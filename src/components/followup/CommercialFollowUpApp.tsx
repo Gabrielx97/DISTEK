@@ -1,0 +1,243 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  BarChart3,
+  CalendarDays,
+  CheckCircle2,
+  CircleDollarSign,
+  Clock3,
+  Flame,
+  ImagePlus,
+  LayoutDashboard,
+  Medal,
+  Phone,
+  Search,
+  Settings,
+  Snowflake,
+  Sparkles,
+  Target,
+  ThermometerSun,
+  Trophy,
+  Upload,
+  UserRound,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import { performCasaDoAcoOCR } from "@/lib/ocr-parser";
+import {
+  INITIAL_DAILY_QUEUE,
+  SELLERS,
+  addReturnPeriod,
+  formatCurrencyBRL,
+  getRecommendedReturn,
+  priorityLabel,
+  toDateKey,
+  type FollowUpItem,
+  type FollowUpPriority,
+  type FollowUpReason,
+  type ReturnPeriod,
+  type SellerRankingRow,
+} from "@/lib/follow-up-types";
+
+const STORAGE_KEY = "casa-do-aco-followup-v3";
+type AppTab = "Painel" | "Novo follow-up" | "Follow-ups" | "Clientes" | "Ranking" | "Relatórios" | "Configurações";
+type QueueFilter = "todos" | "hoje" | "atrasados" | "quentes" | "ganhos";
+
+const reasons: FollowUpReason[] = ["Vai pensar", "Sem dinheiro", "Vai falar com a esposa", "Não atendeu", "Pediu desconto"];
+const returnPeriods: ReturnPeriod[] = ["Amanhã", "2 dias", "3 dias", "1 semana"];
+const priorities: FollowUpPriority[] = ["high", "medium", "low"];
+
+const moneyToNumber = (value: string) => {
+  const parsed = Number(value.replace(/R\$/gi, "").replace(/\s/g, "").replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const priorityClasses: Record<FollowUpPriority, string> = {
+  high: "border-rose-500/30 bg-rose-500/10 text-rose-300",
+  medium: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+  low: "border-sky-500/30 bg-sky-500/10 text-sky-300",
+};
+
+function loadItems(): FollowUpItem[] {
+  if (typeof window === "undefined") return INITIAL_DAILY_QUEUE;
+  try {
+    const value = window.localStorage.getItem(STORAGE_KEY);
+    return value ? (JSON.parse(value) as FollowUpItem[]) : INITIAL_DAILY_QUEUE;
+  } catch {
+    return INITIAL_DAILY_QUEUE;
+  }
+}
+
+function temperatureIcon(priority: FollowUpPriority) {
+  if (priority === "high") return <Flame className="h-3.5 w-3.5" />;
+  if (priority === "medium") return <ThermometerSun className="h-3.5 w-3.5" />;
+  return <Snowflake className="h-3.5 w-3.5" />;
+}
+
+function TemperatureBadge({ priority }: { priority: FollowUpPriority }) {
+  return <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold ${priorityClasses[priority]}`}>{temperatureIcon(priority)}{priorityLabel(priority)}</span>;
+}
+
+function calculateRanking(items: FollowUpItem[], todayKey: string): SellerRankingRow[] {
+  const sellerNames = new Set<string>([...SELLERS, ...items.map((item) => item.sellerName || "Sem vendedor")]);
+  return Array.from(sellerNames).map((sellerName) => {
+    const sellerItems = items.filter((item) => (item.sellerName || "Sem vendedor") === sellerName);
+    const completed = sellerItems.filter((item) => ["completed", "won", "lost"].includes(item.status));
+    const won = sellerItems.filter((item) => item.status === "won");
+    const revenue = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
+    const overdue = sellerItems.filter((item) => ["pending", "rescheduled"].includes(item.status) && !!item.scheduledDate && item.scheduledDate < todayKey).length;
+    const completionRate = sellerItems.length ? (completed.length / sellerItems.length) * 100 : 0;
+    const conversionRate = completed.length ? (won.length / completed.length) * 100 : 0;
+    const score = Math.max(0, Math.round(completed.length * 10 + won.length * 35 + revenue / 200 - overdue * 4));
+    return { sellerName, totalFollowUps: sellerItems.length, completedFollowUps: completed.length, conversions: won.length, recoveredRevenue: revenue, completionRate, conversionRate, overdue, score };
+  }).sort((a, b) => b.score - a.score || b.recoveredRevenue - a.recoveredRevenue);
+}
+
+function MetricCard({ title, value, subtitle, icon }: { title: string; value: string; subtitle: string; icon: React.ReactNode }) {
+  return <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-xs text-slate-500">{title}</p><p className="mt-2 text-2xl font-black text-white">{value}</p><p className="mt-1 text-[11px] text-slate-600">{subtitle}</p></div><span className="grid h-10 w-10 place-items-center rounded-xl border border-blue-500/20 bg-blue-500/10 text-blue-300">{icon}</span></div></div>;
+}
+
+export function CommercialFollowUpApp() {
+  const [items, setItems] = useState<FollowUpItem[]>(loadItems);
+  const [activeTab, setActiveTab] = useState<AppTab>("Painel");
+  const todayKey = toDateKey(new Date());
+  const ranking = useMemo(() => calculateRanking(items, todayKey), [items, todayKey]);
+
+  useEffect(() => { if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }, [items]);
+
+  const active = items.filter((item) => ["pending", "rescheduled"].includes(item.status));
+  const today = active.filter((item) => item.scheduledDate === todayKey);
+  const overdue = active.filter((item) => !!item.scheduledDate && item.scheduledDate < todayKey);
+  const hot = active.filter((item) => item.priority === "high");
+  const won = items.filter((item) => item.status === "won");
+  const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
+  const opportunity = active.reduce((sum, item) => sum + item.budgetAmount, 0);
+
+  const updateItem = (id: string, patch: Partial<FollowUpItem>) => setItems((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
+  const contacted = (item: FollowUpItem) => { updateItem(item.id, { status: "completed", attempts: (item.attempts || 0) + 1, completedAt: new Date().toISOString(), lastContactAt: new Date().toISOString() }); toast.success("Contato registrado"); };
+  const purchased = (item: FollowUpItem) => { updateItem(item.id, { status: "won", attempts: (item.attempts || 0) + 1, convertedAmount: item.budgetAmount, completedAt: new Date().toISOString(), lastContactAt: new Date().toISOString() }); toast.success("Venda recuperada!"); };
+  const reschedule = (item: FollowUpItem) => { const date = new Date(); date.setDate(date.getDate() + 1); updateItem(item.id, { status: "rescheduled", scheduledDate: toDateKey(date), attempts: (item.attempts || 0) + 1, lastContactAt: new Date().toISOString() }); toast.info("Reagendado para amanhã"); };
+
+  const nav: Array<{ label: AppTab; icon: React.ReactNode }> = [
+    { label: "Painel", icon: <LayoutDashboard className="h-4 w-4" /> },
+    { label: "Novo follow-up", icon: <Sparkles className="h-4 w-4" /> },
+    { label: "Follow-ups", icon: <Clock3 className="h-4 w-4" /> },
+    { label: "Clientes", icon: <Users className="h-4 w-4" /> },
+    { label: "Ranking", icon: <Trophy className="h-4 w-4" /> },
+    { label: "Relatórios", icon: <BarChart3 className="h-4 w-4" /> },
+    { label: "Configurações", icon: <Settings className="h-4 w-4" /> },
+  ];
+
+  return <div className="min-h-screen bg-[#05070a] text-slate-100">
+    <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#05070a]/95 backdrop-blur-xl"><div className="mx-auto flex min-h-16 max-w-[1500px] items-center gap-5 px-4 lg:px-7">
+      <button onClick={() => setActiveTab("Painel")} className="flex shrink-0 items-center gap-2.5"><span className="grid h-9 w-9 place-items-center rounded-xl border border-blue-500/30 bg-blue-500/10 text-blue-400"><Target className="h-5 w-5" /></span><div className="text-left"><div className="font-black text-white">FollowUp <span className="text-blue-400">PRO</span></div><div className="text-[9px] uppercase tracking-[.18em] text-slate-600">Casa do Aço</div></div></button>
+      <nav className="hidden flex-1 items-center gap-1 overflow-x-auto lg:flex">{nav.map((item) => <button key={item.label} onClick={() => setActiveTab(item.label)} className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold ${activeTab === item.label ? "bg-blue-500/10 text-blue-300" : "text-slate-500 hover:bg-slate-900 hover:text-slate-200"}`}>{item.icon}{item.label}{item.label === "Follow-ups" && active.length > 0 && <span className="rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[9px]">{active.length}</span>}</button>)}</nav>
+      <div className="ml-auto"><div className="text-right"><p className="text-xs font-bold text-white">Modo Líder</p><p className="text-[10px] text-slate-600">Gestão comercial</p></div></div>
+    </div><div className="flex gap-1 overflow-x-auto border-t border-slate-900 px-3 py-2 lg:hidden">{nav.map((item) => <button key={item.label} onClick={() => setActiveTab(item.label)} className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] ${activeTab === item.label ? "bg-blue-500/15 text-blue-300" : "text-slate-500"}`}>{item.label}</button>)}</div></header>
+
+    <main className="mx-auto max-w-[1500px] px-4 py-6 lg:px-7 lg:py-8">
+      {activeTab === "Painel" && <Dashboard items={items} todayKey={todayKey} today={today} overdue={overdue} hot={hot} active={active} recovered={recovered} opportunity={opportunity} ranking={ranking} onNew={() => setActiveTab("Novo follow-up")} onQueue={() => setActiveTab("Follow-ups")} onContacted={contacted} onPurchased={purchased} onReschedule={reschedule} />}
+      {activeTab === "Novo follow-up" && <NewFollowUp onSave={(item) => { setItems((current) => [item, ...current]); setActiveTab("Painel"); }} />}
+      {activeTab === "Follow-ups" && <FollowUps items={items} todayKey={todayKey} onContacted={contacted} onPurchased={purchased} onReschedule={reschedule} />}
+      {activeTab === "Clientes" && <Clients items={items} />}
+      {activeTab === "Ranking" && <Ranking ranking={ranking} />}
+      {activeTab === "Relatórios" && <Reports items={items} ranking={ranking} />}
+      {activeTab === "Configurações" && <SettingsView onReset={() => { setItems(INITIAL_DAILY_QUEUE); toast.success("Dados de demonstração restaurados"); }} />}
+    </main>
+  </div>;
+}
+
+function Dashboard({ items, todayKey, today, overdue, hot, active, recovered, opportunity, ranking, onNew, onQueue, onContacted, onPurchased, onReschedule }: { items: FollowUpItem[]; todayKey: string; today: FollowUpItem[]; overdue: FollowUpItem[]; hot: FollowUpItem[]; active: FollowUpItem[]; recovered: number; opportunity: number; ranking: SellerRankingRow[]; onNew: () => void; onQueue: () => void; onContacted: (item: FollowUpItem) => void; onPurchased: (item: FollowUpItem) => void; onReschedule: (item: FollowUpItem) => void }) {
+  const queue = [...overdue, ...today.filter((item) => !overdue.some((o) => o.id === item.id))].slice(0, 8);
+  return <div className="space-y-6">
+    <section className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-blue-400">Central de execução</p><h1 className="mt-2 text-3xl font-black tracking-tight text-white">Follow-up que vira venda.</h1><p className="mt-2 max-w-2xl text-sm text-slate-500">Quentes e atrasados sobem na fila. Cada contato e cada conversão alimentam o ranking dos vendedores.</p></div><button onClick={onNew} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-500"><ImagePlus className="h-4 w-4" />Adicionar orçamento</button></section>
+    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><MetricCard title="Para hoje" value={String(today.length + overdue.length)} subtitle={`${overdue.length} atrasado(s)`} icon={<Clock3 className="h-5 w-5" />} /><MetricCard title="Clientes quentes" value={String(hot.length)} subtitle="prioridade máxima" icon={<Flame className="h-5 w-5" />} /><MetricCard title="Oportunidade ativa" value={formatCurrencyBRL(opportunity)} subtitle={`${active.length} orçamentos abertos`} icon={<CircleDollarSign className="h-5 w-5" />} /><MetricCard title="Valor recuperado" value={formatCurrencyBRL(recovered)} subtitle={`${items.filter((i) => i.status === "won").length} vendas recuperadas`} icon={<CheckCircle2 className="h-5 w-5" />} /></section>
+    <section className="grid gap-5 xl:grid-cols-[1fr_340px]"><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="flex items-center justify-between border-b border-slate-800 px-5 py-4"><div><h2 className="font-bold text-white">Fila prioritária</h2><p className="text-[11px] text-slate-500">Atrasados e agenda do dia.</p></div><button onClick={onQueue} className="text-xs font-semibold text-blue-400">Ver todos</button></div><div className="divide-y divide-slate-900">{queue.length ? queue.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onContacted={onContacted} onPurchased={onPurchased} onReschedule={onReschedule} />) : <div className="p-10 text-center text-sm text-slate-600">Fila limpa por enquanto.</div>}</div></div>
+    <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><div className="flex items-center justify-between"><div><h2 className="font-bold text-white">Ranking comercial</h2><p className="text-[11px] text-slate-500">Execução + conversão + valor</p></div><Medal className="h-5 w-5 text-amber-400" /></div><div className="mt-4 space-y-3">{ranking.slice(0, 4).map((row, index) => <div key={row.sellerName} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3"><div className="flex items-center gap-3"><div className={`grid h-8 w-8 place-items-center rounded-lg text-xs font-black ${index === 0 ? "bg-amber-500/15 text-amber-300" : "bg-slate-800 text-slate-400"}`}>{index + 1}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold">{row.sellerName}</p><p className="text-[10px] text-slate-600">{row.completedFollowUps} feitos • {row.conversions} vendas</p></div><div className="text-right"><p className="font-black">{row.score}</p><p className="text-[9px] text-slate-600">PTS</p></div></div></div>)}</div></div></section>
+  </div>;
+}
+
+function QueueRow({ item, todayKey, onContacted, onPurchased, onReschedule }: { item: FollowUpItem; todayKey: string; onContacted: (item: FollowUpItem) => void; onPurchased: (item: FollowUpItem) => void; onReschedule: (item: FollowUpItem) => void }) {
+  const isOverdue = !!item.scheduledDate && item.scheduledDate < todayKey && ["pending", "rescheduled"].includes(item.status);
+  return <div className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-bold text-slate-200">{item.clientName}</p><TemperatureBadge priority={item.priority} />{isOverdue && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-300">ATRASADO</span>}</div><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.phone}</span><span>{formatCurrencyBRL(item.budgetAmount)}</span><span>{item.reason}</span><span>{item.sellerName || "Sem vendedor"}</span></div></div><div className="flex items-center gap-2"><div className="mr-2 hidden text-right md:block"><p className="text-xs font-semibold text-slate-300">{item.scheduledDate === todayKey ? "Hoje" : item.scheduledDate || "Sem data"}</p><p className="text-[10px] text-slate-600">{item.scheduledTime}</p></div><button onClick={() => onReschedule(item)} className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-2 text-[10px] text-slate-400">Amanhã</button><button onClick={() => onContacted(item)} className="rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-2.5 py-2 text-[10px] text-cyan-300">Contato</button><button onClick={() => onPurchased(item)} className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-2 text-[10px] text-emerald-300">Comprou</button></div></div>;
+}
+
+function NewFollowUp({ onSave }: { onSave: (item: FollowUpItem) => void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [clientName, setClientName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [amount, setAmount] = useState("");
+  const [budgetDate, setBudgetDate] = useState("");
+  const [reason, setReason] = useState<FollowUpReason>("Vai pensar");
+  const [returnPeriod, setReturnPeriod] = useState<ReturnPeriod>("2 dias");
+  const [priority, setPriority] = useState<FollowUpPriority>("high");
+  const [seller, setSeller] = useState<string>(SELLERS[0]);
+
+  const processFile = async (file: File | Blob) => {
+    if (file instanceof File && !file.type.startsWith("image/")) { toast.error("Envie uma imagem ou print do orçamento."); return; }
+    setLoading(true); setProgress(5);
+    const reader = new FileReader(); reader.onload = () => setImageSrc(reader.result as string); reader.readAsDataURL(file);
+    try {
+      const result = await performCasaDoAcoOCR(file, setProgress);
+      setClientName(result.clientName); setPhone(result.phone); setAmount(result.budgetAmount); setBudgetDate(result.budgetDate);
+      const count = Object.values(result.fieldsDetected).filter(Boolean).length;
+      if (count === 4) toast.success("4 campos extraídos. Confira e confirme."); else toast.info(`${count}/4 campos lidos. Complete o restante manualmente.`);
+    } catch { toast.error("Não foi possível ler o orçamento."); }
+    finally { setLoading(false); setProgress(100); }
+  };
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const file = Array.from(event.clipboardData?.files || [])[0];
+      if (file?.type.startsWith("image/")) { event.preventDefault(); processFile(file); }
+    };
+    window.addEventListener("paste", onPaste); return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
+  const selectReason = (value: FollowUpReason) => { setReason(value); setReturnPeriod(getRecommendedReturn(value)); };
+  const save = () => {
+    const numericAmount = moneyToNumber(amount);
+    if (!clientName.trim() || !phone.trim() || !numericAmount || !budgetDate.trim()) { toast.error("Confirme os 4 dados do orçamento antes de salvar."); return; }
+    const scheduled = addReturnPeriod(new Date(), returnPeriod);
+    const item: FollowUpItem = { id: `fup-${Date.now()}`, clientName: clientName.trim(), phone: phone.trim(), budgetAmount: numericAmount, budgetDate: budgetDate.trim(), reason, returnPeriod, priority, scheduledDate: toDateKey(scheduled), scheduledTime: "09:00", status: "pending", sellerName: seller, attempts: 0, quoteImage: imageSrc || undefined, createdAt: new Date().toISOString() };
+    onSave(item); toast.success("Follow-up criado", { description: `${clientName} entrou na agenda de ${seller}.` });
+  };
+
+  const drop = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); const file = event.dataTransfer.files?.[0]; if (file) processFile(file); };
+
+  return <div className="space-y-6"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-blue-400">Novo orçamento</p><h1 className="mt-2 text-3xl font-black text-white">Transforme o orçamento em próxima ação.</h1><p className="mt-2 text-sm text-slate-500">Cole ou envie o print. O sistema extrai apenas cliente, telefone, valor e data; você confere antes de salvar.</p></div>
+    <div className="grid gap-5 xl:grid-cols-[1fr_1.05fr]"><div onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop} onClick={() => inputRef.current?.click()} className={`min-h-[520px] cursor-pointer rounded-2xl border-2 border-dashed p-5 ${dragging ? "border-blue-500 bg-blue-500/5" : "border-slate-800 bg-slate-950/60"}`}><input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) processFile(file); }} />{imageSrc ? <div className="relative flex h-full min-h-[470px] items-center justify-center overflow-hidden rounded-xl bg-black"><img src={imageSrc} className="max-h-[470px] w-full object-contain" />{loading && <div className="absolute inset-0 grid place-items-center bg-black/70"><div className="text-center"><Sparkles className="mx-auto h-8 w-8 animate-pulse text-blue-400" /><p className="mt-3 text-sm font-bold">Lendo orçamento… {progress}%</p></div></div>}</div> : <div className="flex min-h-[470px] flex-col items-center justify-center text-center"><span className="grid h-16 w-16 place-items-center rounded-2xl border border-blue-500/20 bg-blue-500/10 text-blue-300"><Upload className="h-7 w-7" /></span><p className="mt-5 font-bold text-white">Cole o print com Ctrl+V</p><p className="mt-2 max-w-sm text-xs leading-relaxed text-slate-500">Ou clique/arraste uma imagem. A leitura usa somente as áreas Cliente/Telefone, Data e Total da proposta.</p></div>}</div>
+    <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Confirme os dados</h2><p className="mt-1 text-xs text-slate-500">OCR ajuda; quem salva confirma.</p><div className="mt-5 grid gap-3 sm:grid-cols-2">{[["Cliente", clientName, setClientName], ["Telefone", phone, setPhone], ["Valor do orçamento", amount, setAmount], ["Data do orçamento", budgetDate, setBudgetDate]].map(([label, value, setter]) => <label key={label as string} className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">{label as string}</span><input value={value as string} onChange={(e) => (setter as (v: string) => void)(e.target.value)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm font-semibold text-white outline-none focus:border-blue-500" /></label>)}</div>
+    <div className="mt-6"><p className="text-[11px] font-semibold text-slate-500">Motivo do follow-up</p><div className="mt-2 flex flex-wrap gap-2">{reasons.map((value) => <button key={value} onClick={() => selectReason(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${reason === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-900 text-slate-400"}`}>{value}</button>)}</div></div>
+    <div className="mt-5"><p className="text-[11px] font-semibold text-slate-500">Temperatura</p><div className="mt-2 grid grid-cols-3 gap-2">{priorities.map((value) => <button key={value} onClick={() => setPriority(value)} className={`rounded-xl border p-3 text-xs font-bold ${priority === value ? priorityClasses[value] : "border-slate-800 bg-slate-900 text-slate-500"}`}>{priorityLabel(value)}</button>)}</div></div>
+    <div className="mt-5 grid gap-3 sm:grid-cols-2"><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Próxima ação</span><select value={returnPeriod} onChange={(e) => setReturnPeriod(e.target.value as ReturnPeriod)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white">{returnPeriods.map((value) => <option key={value}>{value}</option>)}</select></label><label className="space-y-1.5"><span className="text-[11px] font-semibold text-slate-500">Vendedor responsável</span><select value={seller} onChange={(e) => setSeller(e.target.value)} className="h-11 w-full rounded-xl border border-slate-800 bg-[#080b10] px-3 text-sm text-white">{SELLERS.map((value) => <option key={value}>{value}</option>)}</select></label></div>
+    <button onClick={save} className="mt-6 h-12 w-full rounded-xl bg-blue-600 text-sm font-black text-white hover:bg-blue-500">Salvar e colocar na agenda</button></div></div></div>;
+}
+
+function FollowUps({ items, todayKey, onContacted, onPurchased, onReschedule }: { items: FollowUpItem[]; todayKey: string; onContacted: (item: FollowUpItem) => void; onPurchased: (item: FollowUpItem) => void; onReschedule: (item: FollowUpItem) => void }) {
+  const [filter, setFilter] = useState<QueueFilter>("todos"); const [search, setSearch] = useState("");
+  const filtered = items.filter((item) => { const text = `${item.clientName} ${item.phone} ${item.sellerName || ""}`.toLowerCase(); if (!text.includes(search.toLowerCase())) return false; if (filter === "hoje") return item.scheduledDate === todayKey && ["pending", "rescheduled"].includes(item.status); if (filter === "atrasados") return !!item.scheduledDate && item.scheduledDate < todayKey && ["pending", "rescheduled"].includes(item.status); if (filter === "quentes") return item.priority === "high" && ["pending", "rescheduled"].includes(item.status); if (filter === "ganhos") return item.status === "won"; return true; }).sort((a, b) => (a.scheduledDate || "9999").localeCompare(b.scheduledDate || "9999"));
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Fila de follow-ups</h1><p className="mt-2 text-sm text-slate-500">Tudo que precisa ser executado, sem perder o próximo passo.</p></div><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex flex-wrap gap-2">{(["todos", "hoje", "atrasados", "quentes", "ganhos"] as QueueFilter[]).map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold capitalize ${filter === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-950 text-slate-500"}`}>{value}</button>)}</div><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-600" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, telefone ou vendedor" className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs outline-none lg:w-80" /></div></div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="divide-y divide-slate-900">{filtered.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onContacted={onContacted} onPurchased={onPurchased} onReschedule={onReschedule} />)}</div></div></div>;
+}
+
+function Clients({ items }: { items: FollowUpItem[] }) {
+  const clients = useMemo(() => { const map = new Map<string, FollowUpItem[]>(); items.forEach((item) => { const key = `${item.phone}-${item.clientName}`; map.set(key, [...(map.get(key) || []), item]); }); return Array.from(map.values()); }, [items]);
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Clientes</h1><p className="mt-2 text-sm text-slate-500">Histórico de orçamento, tentativas e resultado.</p></div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{clients.map((history) => { const item = history[0]; return <div key={`${item.clientName}-${item.phone}`} className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4"><div className="flex items-start justify-between"><div><p className="font-bold text-white">{item.clientName}</p><p className="mt-1 text-xs text-slate-500">{item.phone}</p></div><UserRound className="h-5 w-5 text-slate-600" /></div><div className="mt-4 grid grid-cols-2 gap-2 text-xs"><div className="rounded-xl bg-slate-900 p-3"><p className="text-slate-600">Orçamentos</p><p className="mt-1 font-black">{history.length}</p></div><div className="rounded-xl bg-slate-900 p-3"><p className="text-slate-600">Valor</p><p className="mt-1 font-black">{formatCurrencyBRL(history.reduce((sum, row) => sum + row.budgetAmount, 0))}</p></div></div><p className="mt-4 text-[11px] text-slate-600">Responsável: {item.sellerName || "Sem vendedor"}</p></div>; })}</div></div>;
+}
+
+function Ranking({ ranking }: { ranking: SellerRankingRow[] }) {
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Ranking dos vendedores</h1><p className="mt-2 text-sm text-slate-500">Pontuação valoriza execução, conversão e dinheiro recuperado; atraso tira pontos.</p></div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60">{ranking.map((row, index) => <div key={row.sellerName} className="grid gap-4 border-b border-slate-900 p-5 last:border-0 lg:grid-cols-[55px_1.5fr_repeat(5,1fr)] lg:items-center"><div className={`grid h-10 w-10 place-items-center rounded-xl font-black ${index === 0 ? "bg-amber-500/15 text-amber-300" : "bg-slate-900 text-slate-500"}`}>{index + 1}</div><div><p className="font-bold text-white">{row.sellerName}</p><p className="text-[11px] text-slate-600">{row.score} pontos</p></div><RankValue label="Follow-ups" value={String(row.totalFollowUps)} /><RankValue label="Executados" value={String(row.completedFollowUps)} /><RankValue label="Conversão" value={`${row.conversionRate.toFixed(1)}%`} /><RankValue label="Recuperado" value={formatCurrencyBRL(row.recoveredRevenue)} /><RankValue label="Atrasados" value={String(row.overdue)} /></div>)}</div></div>;
+}
+function RankValue({ label, value }: { label: string; value: string }) { return <div><p className="text-[10px] uppercase tracking-wider text-slate-600">{label}</p><p className="mt-1 text-sm font-black text-slate-200">{value}</p></div>; }
+
+function Reports({ items, ranking }: { items: FollowUpItem[]; ranking: SellerRankingRow[] }) {
+  const completed = items.filter((item) => ["completed", "won", "lost"].includes(item.status)); const won = items.filter((item) => item.status === "won"); const totalBudget = items.reduce((sum, item) => sum + item.budgetAmount, 0); const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0); const rate = completed.length ? won.length / completed.length * 100 : 0;
+  return <div className="space-y-6"><div><h1 className="text-3xl font-black text-white">Relatórios</h1><p className="mt-2 text-sm text-slate-500">O que o time está executando e quanto o follow-up está recuperando.</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><MetricCard title="Orçamentos registrados" value={String(items.length)} subtitle={formatCurrencyBRL(totalBudget)} icon={<CalendarDays className="h-5 w-5" />} /><MetricCard title="Contatos executados" value={String(completed.length)} subtitle="follow-ups com resultado" icon={<Phone className="h-5 w-5" />} /><MetricCard title="Conversões" value={`${rate.toFixed(1)}%`} subtitle={`${won.length} vendas recuperadas`} icon={<CheckCircle2 className="h-5 w-5" />} /><MetricCard title="Receita recuperada" value={formatCurrencyBRL(recovered)} subtitle="atribuída ao follow-up" icon={<CircleDollarSign className="h-5 w-5" />} /></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Performance por vendedor</h2><div className="mt-5 space-y-4">{ranking.map((row) => <div key={row.sellerName}><div className="mb-2 flex items-center justify-between text-xs"><span className="font-semibold text-slate-300">{row.sellerName}</span><span className="text-slate-500">{row.completionRate.toFixed(0)}% executado • {formatCurrencyBRL(row.recoveredRevenue)}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-900"><div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.min(100, row.completionRate)}%` }} /></div></div>)}</div></div></div>;
+}
+
+function SettingsView({ onReset }: { onReset: () => void }) {
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Configurações</h1><p className="mt-2 text-sm text-slate-500">Regras atuais do fluxo comercial.</p></div><div className="grid gap-4 lg:grid-cols-2"><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Pontuação do ranking</h2><div className="mt-4 space-y-2 text-sm text-slate-500"><p>+10 pontos por follow-up executado</p><p>+35 pontos por venda recuperada</p><p>+5 pontos a cada R$ 1.000 recuperados, aproximadamente</p><p>-4 pontos por follow-up atrasado</p></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Dados</h2><p className="mt-2 text-sm text-slate-500">Nesta versão, a agenda fica salva no navegador. Próximo passo natural é conectar banco/login para separar vendedores.</p><button onClick={onReset} className="mt-5 rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2 text-xs font-bold text-red-300">Restaurar demonstração</button></div></div></div>;
+}
