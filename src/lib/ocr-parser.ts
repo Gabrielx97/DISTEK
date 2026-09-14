@@ -53,11 +53,12 @@ type FoundAmount = FoundValue & { numeric: number };
 
 const EMPTY_BOX: Box = { x0: 0, y0: 0, x1: 0, y1: 0 };
 
-// Essas duas regiões são usadas SOMENTE como fallback quando a leitura geral
-// perde o rótulo Para/Data. Telefone e valor continuam pela leitura por âncoras.
-const FALLBACK_ROI = {
-  client: { x: 0.035, y: 0.17, width: 0.63, height: 0.18 },
-  date: { x: 0.66, y: 0.17, width: 0.33, height: 0.18 },
+// Regiões relativas à ÁREA IMPRESSA (não à folha inteira).
+// Isso evita erro quando o print contém muito espaço branco embaixo.
+const FOCUSED_ROI = {
+  client: { x: 0.0, y: 0.22, width: 0.70, height: 0.27 },
+  dateBroad: { x: 0.64, y: 0.22, width: 0.36, height: 0.30 },
+  dateValue: { x: 0.73, y: 0.34, width: 0.27, height: 0.14 },
 } satisfies Record<string, RatioBox>;
 
 const textLines = (text: string) =>
@@ -69,7 +70,7 @@ const textLines = (text: string) =>
 const numericOCR = (value: string) =>
   value
     .replace(/[OoQq]/g, "0")
-    .replace(/[Il!]/g, "1")
+    .replace(/[Il!|]/g, "1")
     .replace(/[Ss]/g, "5")
     .replace(/[Bb]/g, "8");
 
@@ -112,7 +113,6 @@ function cleanClientCandidate(value: string): string {
 }
 
 function clientFromLines(lines: SpatialLine[], rawText: string): FoundValue {
-  // 1) Nome e CPF/CNPJ na mesma linha.
   for (const line of lines) {
     const marker = line.text.search(/\b(?:CPF|CNPJ)\b/i);
     if (marker < 0) continue;
@@ -125,7 +125,6 @@ function clientFromLines(lines: SpatialLine[], rawText: string): FoundValue {
     if (value) return { value, raw: line.text, bbox: line.bbox };
   }
 
-  // 2) Nome na linha imediatamente anterior a CPF/CNPJ.
   for (let index = 1; index < lines.length; index++) {
     const current = lines[index];
     const previous = lines[index - 1];
@@ -136,7 +135,6 @@ function clientFromLines(lines: SpatialLine[], rawText: string): FoundValue {
     if (value) return { value, raw: `${previous.text} | ${current.text}`, bbox: previous.bbox };
   }
 
-  // 3) Âncora Para.
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (!line || !/\bPara\b/i.test(line.text)) continue;
@@ -153,7 +151,6 @@ function clientFromLines(lines: SpatialLine[], rawText: string): FoundValue {
     }
   }
 
-  // 4) Fallback textual para colagem de texto.
   for (const row of textLines(rawText)) {
     const marker = row.search(/\b(?:CPF|CNPJ)\b/i);
     if (marker < 0) continue;
@@ -171,13 +168,10 @@ function clientFromFocusedText(text: string, box: Box): FoundValue {
   const rows = textLines(text);
   if (!rows.length) return { value: "", raw: text };
 
-  // Primeiro reaproveita as regras CPF/Para dentro do recorte focado.
   const pseudoLines = rows.map((row) => ({ text: row, bbox: box }));
   const anchored = clientFromLines(pseudoLines, text);
   if (anchored.value) return { value: anchored.value, raw: anchored.raw, bbox: box };
 
-  // Como o recorte contém SOMENTE o quadro do cliente, podemos escolher a melhor
-  // linha alfabética mesmo se o OCR tiver perdido as palavras Para e CPF.
   const candidates: Array<{ value: string; raw: string; score: number }> = [];
 
   for (let index = 0; index < rows.length; index++) {
@@ -240,7 +234,6 @@ function phoneFromLine(raw: string): string {
 }
 
 function phoneFromLines(lines: SpatialLine[], rawText: string): FoundValue {
-  // Telefone continua estritamente ligado à palavra Celular/Telefone/Fone.
   for (const line of lines) {
     if (!/(?:Celular|Telefone|Fone|WhatsApp|Tel)\b/i.test(line.text)) continue;
     const value = phoneFromLine(line.text);
@@ -267,32 +260,32 @@ function isValidDateParts(day: number, month: number, year: number): boolean {
   );
 }
 
+function formatDate(day: number, month: number, year: number): string {
+  return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+}
+
 export function extractAndValidateDate(raw: string): string {
   const normalized = numericOCR(raw)
-    .replace(/\|/g, "/")
-    .replace(/[.\-]/g, "/");
+    .replace(/[\\|]/g, "/")
+    .replace(/[.\-_:;,]/g, "/");
 
-  const separated = normalized.match(/\b([0-3]?\d)\s*\/\s*([0-1]?\d)\s*\/\s*(20\d{2}|\d{2})\b/);
+  // Formato normal ou com separadores quebrados: 14/09/2026, 14 09 2026 etc.
+  const separated = normalized.match(/(?:^|\D)([0-3]?\d)\D{1,4}([0-1]?\d)\D{1,4}(20\d{2})(?:\D|$)/);
   if (separated) {
     const day = Number(separated[1]);
     const month = Number(separated[2]);
-    let year = Number(separated[3]);
-    if (year < 100) year += 2000;
-
-    if (isValidDateParts(day, month, year)) {
-      return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
-    }
+    const year = Number(separated[3]);
+    if (isValidDateParts(day, month, year)) return formatDate(day, month, year);
   }
 
-  // Alguns prints pequenos fazem o OCR perder as barras: 14092026.
-  const compactMatches = normalized.match(/\b\d{8}\b/g) ?? [];
-  for (const compact of compactMatches) {
-    const day = Number(compact.slice(0, 2));
-    const month = Number(compact.slice(2, 4));
-    const year = Number(compact.slice(4, 8));
-    if (isValidDateParts(day, month, year)) {
-      return `${compact.slice(0, 2)}/${compact.slice(2, 4)}/${compact.slice(4, 8)}`;
-    }
+  // Procura qualquer sequência de 8 dígitos que forme DDMMYYYY válido.
+  const digits = normalized.replace(/\D/g, "");
+  for (let index = 0; index <= digits.length - 8; index++) {
+    const candidate = digits.slice(index, index + 8);
+    const day = Number(candidate.slice(0, 2));
+    const month = Number(candidate.slice(2, 4));
+    const year = Number(candidate.slice(4, 8));
+    if (isValidDateParts(day, month, year)) return formatDate(day, month, year);
   }
 
   return "";
@@ -309,14 +302,14 @@ function dateFromLines(lines: SpatialLine[], pageBox: Box, rawText: string): Fou
 
     const normalized = normalizeForMatch(line.text);
     let score = 0;
-    if (/(?:^| )DATA(?: |$)/.test(normalized)) score += 100;
-    if (normalized.includes("APROVACAO")) score -= 120;
+    if (/(?:^| )DATA(?: |$)/.test(normalized)) score += 120;
+    if (normalized.includes("APROVACAO")) score -= 160;
 
     const cx = (line.bbox.x0 + line.bbox.x1) / 2;
     const cy = (line.bbox.y0 + line.bbox.y1) / 2;
-    if (cx > pageBox.x0 + pageWidth * 0.58) score += 45;
-    if (cy < pageBox.y0 + pageHeight * 0.42) score += 40;
-    if (cy > pageBox.y0 + pageHeight * 0.72) score -= 50;
+    if (cx > pageBox.x0 + pageWidth * 0.58) score += 55;
+    if (cy < pageBox.y0 + pageHeight * 0.50) score += 50;
+    if (cy > pageBox.y0 + pageHeight * 0.72) score -= 70;
 
     candidates.push({ value, raw: line.text, bbox: line.bbox, score });
   }
@@ -365,96 +358,84 @@ function horizontalOverlap(a: Box, b: Box): number {
 }
 
 function amountFromLines(lines: SpatialLine[], _pageBox: Box, rawText: string): FoundAmount {
-  // Mantém a lógica que já acertou o valor: Total da proposta é prioridade máxima.
-  const anchors = [
-    { phrase: "TOTAL DA PROPOSTA", score: 400 },
-    { phrase: "VALOR TOTAL", score: 300 },
-    { phrase: "TOTAL PROPOSTA", score: 280 },
-    { phrase: "VALOR A VISTA", score: 180 },
-  ];
-
+  // Conforme solicitado: SOMENTE o campo "Total da proposta".
+  const anchorPhrase = "TOTAL DA PROPOSTA";
   let best: (FoundAmount & { score: number }) | null = null;
 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (!line) continue;
     const normalized = normalizeForMatch(line.text);
+    if (!normalized.includes(anchorPhrase)) continue;
 
-    for (const anchor of anchors) {
-      if (!normalized.includes(anchor.phrase)) continue;
-
-      const directValues = moneyValues(line.text);
-      if (directValues.length) {
-        const numeric = directValues[directValues.length - 1] ?? 0;
-        if (numeric > 0) {
-          const candidate = {
-            value: formatMoney(numeric),
-            numeric,
-            raw: line.text,
-            bbox: line.bbox,
-            score: anchor.score + 100,
-          };
-          if (!best || candidate.score > best.score) best = candidate;
-        }
-      }
-
-      for (let otherIndex = 0; otherIndex < lines.length; otherIndex++) {
-        if (otherIndex === index) continue;
-        const other = lines[otherIndex];
-        if (!other) continue;
-
-        const gap = verticalGap(line.bbox, other.bbox);
-        if (gap > Math.max(90, (line.bbox.y1 - line.bbox.y0) * 4)) continue;
-
-        const overlap = horizontalOverlap(line.bbox, other.bbox);
-        const anchorWidth = Math.max(1, line.bbox.x1 - line.bbox.x0);
-        const centerDistance = Math.abs(
-          (other.bbox.x0 + other.bbox.x1) / 2 - (line.bbox.x0 + line.bbox.x1) / 2,
-        );
-        const sameColumn = overlap > anchorWidth * 0.15 || centerDistance < anchorWidth;
-        if (!sameColumn) continue;
-
-        const values = moneyValues(other.text);
-        if (!values.length) continue;
-        const numeric = values[values.length - 1] ?? 0;
-        if (numeric <= 0) continue;
-
-        const below = other.bbox.y0 >= line.bbox.y0;
-        const score = anchor.score + (below ? 80 : 20) - gap / 5;
-        const candidate = {
+    const directValues = moneyValues(line.text);
+    if (directValues.length) {
+      const numeric = directValues[directValues.length - 1] ?? 0;
+      if (numeric > 0) {
+        best = {
           value: formatMoney(numeric),
           numeric,
-          raw: `${line.text} → ${other.text}`,
-          bbox: other.bbox,
-          score,
+          raw: line.text,
+          bbox: line.bbox,
+          score: 1000,
         };
-        if (!best || candidate.score > best.score) best = candidate;
       }
+    }
+
+    for (let otherIndex = 0; otherIndex < lines.length; otherIndex++) {
+      if (otherIndex === index) continue;
+      const other = lines[otherIndex];
+      if (!other) continue;
+
+      const gap = verticalGap(line.bbox, other.bbox);
+      if (gap > Math.max(100, (line.bbox.y1 - line.bbox.y0) * 5)) continue;
+
+      const overlap = horizontalOverlap(line.bbox, other.bbox);
+      const anchorWidth = Math.max(1, line.bbox.x1 - line.bbox.x0);
+      const centerDistance = Math.abs(
+        (other.bbox.x0 + other.bbox.x1) / 2 - (line.bbox.x0 + line.bbox.x1) / 2,
+      );
+      const sameColumn = overlap > anchorWidth * 0.15 || centerDistance < anchorWidth;
+      if (!sameColumn) continue;
+
+      const values = moneyValues(other.text);
+      if (!values.length) continue;
+      const numeric = values[values.length - 1] ?? 0;
+      if (numeric <= 0) continue;
+
+      const below = other.bbox.y0 >= line.bbox.y0;
+      const score = 900 + (below ? 80 : 0) - gap / 5;
+      const candidate = {
+        value: formatMoney(numeric),
+        numeric,
+        raw: `${line.text} → ${other.text}`,
+        bbox: other.bbox,
+        score,
+      };
+      if (!best || candidate.score > best.score) best = candidate;
     }
   }
 
   if (best) return { value: best.value, numeric: best.numeric, raw: best.raw, bbox: best.bbox };
 
-  // Fallback estrito: NUNCA pega qualquer preço de item.
+  // Fallback textual ainda exige literalmente "Total da proposta".
   const rows = textLines(rawText);
-  for (const phrase of ["TOTAL DA PROPOSTA", "VALOR TOTAL", "TOTAL PROPOSTA", "VALOR A VISTA"]) {
-    for (let index = 0; index < rows.length; index++) {
-      const row = rows[index];
-      if (!row || !normalizeForMatch(row).includes(phrase)) continue;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+    if (!row || !normalizeForMatch(row).includes(anchorPhrase)) continue;
 
-      const direct = moneyValues(row);
-      if (direct.length) {
-        const numeric = direct[direct.length - 1] ?? 0;
-        if (numeric > 0) return { value: formatMoney(numeric), numeric, raw: row };
-      }
+    const direct = moneyValues(row);
+    if (direct.length) {
+      const numeric = direct[direct.length - 1] ?? 0;
+      if (numeric > 0) return { value: formatMoney(numeric), numeric, raw: row };
+    }
 
-      const next = rows[index + 1];
-      if (next) {
-        const values = moneyValues(next);
-        if (values.length) {
-          const numeric = values[values.length - 1] ?? 0;
-          if (numeric > 0) return { value: formatMoney(numeric), numeric, raw: `${row} → ${next}` };
-        }
+    const next = rows[index + 1];
+    if (next) {
+      const values = moneyValues(next);
+      if (values.length) {
+        const numeric = values[values.length - 1] ?? 0;
+        if (numeric > 0) return { value: formatMoney(numeric), numeric, raw: `${row} → ${next}` };
       }
     }
   }
@@ -597,6 +578,58 @@ function findBrightPage(image: HTMLImageElement): Box {
   return box;
 }
 
+function findPrintedContent(image: HTMLImageElement, pageBox: Box): Box {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return pageBox;
+
+  ctx.drawImage(image, 0, 0, width, height);
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = pageBox.x1;
+  let minY = pageBox.y1;
+  let maxX = pageBox.x0;
+  let maxY = pageBox.y0;
+  let found = false;
+  const step = Math.max(1, Math.floor(Math.max(width, height) / 1100));
+
+  for (let y = pageBox.y0; y < pageBox.y1; y += step) {
+    for (let x = pageBox.x0; x < pageBox.x1; x += step) {
+      const index = (y * width + x) * 4;
+      const r = pixels[index] ?? 255;
+      const g = pixels[index + 1] ?? 255;
+      const b = pixels[index + 2] ?? 255;
+      const lum = r * 0.299 + g * 0.587 + b * 0.114;
+
+      if (lum < 210) {
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+        found = true;
+      }
+    }
+  }
+
+  if (!found) return pageBox;
+
+  const contentWidth = maxX - minX + 1;
+  const contentHeight = maxY - minY + 1;
+  const padX = Math.max(2, Math.round(contentWidth * 0.015));
+  const padY = Math.max(2, Math.round(contentHeight * 0.02));
+
+  return {
+    x0: Math.max(pageBox.x0, minX - padX),
+    y0: Math.max(pageBox.y0, minY - padY),
+    x1: Math.min(pageBox.x1, maxX + 1 + padX),
+    y1: Math.min(pageBox.y1, maxY + 1 + padY),
+  };
+}
+
 function ratioToBox(base: Box, ratio: RatioBox): Box {
   const width = Math.max(1, base.x1 - base.x0);
   const height = Math.max(1, base.y1 - base.y0);
@@ -617,7 +650,7 @@ function makeOcrImage(
 ): { dataUrl: string; scale: number } {
   const sourceWidth = Math.max(1, sourceBox.x1 - sourceBox.x0);
   const sourceHeight = Math.max(1, sourceBox.y1 - sourceBox.y0);
-  const scale = Math.min(9, Math.max(3, targetWidth / sourceWidth));
+  const scale = Math.min(10, Math.max(3, targetWidth / sourceWidth));
 
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(sourceWidth * scale);
@@ -755,12 +788,13 @@ export async function performCasaDoAcoOCR(
     onProgress?.(4);
     loaded = await loadImage(source);
     const pageBox = findBrightPage(loaded.image);
+    const contentBox = findPrintedContent(loaded.image, pageBox);
     const fullPrepared = makeOcrImage(loaded.image, pageBox, 2400, 1.22);
 
     worker = await createWorker(["por", "eng"], 1, {
       logger: (message) => {
         if (message.status === "recognizing text" && typeof message.progress === "number") {
-          onProgress?.(Math.max(5, Math.min(96, Math.round(5 + message.progress * 80))));
+          onProgress?.(Math.max(5, Math.min(95, Math.round(5 + message.progress * 72))));
         }
       },
     });
@@ -778,40 +812,60 @@ export async function performCasaDoAcoOCR(
     let clientFallbackText = "";
     let dateFallbackText = "";
 
-    // Cliente: segunda leitura exclusiva do quadro esquerdo superior.
+    // Cliente: leitura focada baseada na área realmente impressa.
     if (!client.value) {
-      onProgress?.(86);
-      const clientBox = ratioToBox(pageBox, FALLBACK_ROI.client);
-      const preparedClient = makeOcrImage(loaded.image, clientBox, 1800, 1.12);
+      onProgress?.(80);
+      const clientBox = ratioToBox(contentBox, FOCUSED_ROI.client);
+      const preparedClient = makeOcrImage(loaded.image, clientBox, 1900, 1.10);
       const focused = await recognizeRegion(worker, preparedClient.dataUrl, PSM.SINGLE_BLOCK);
       clientFallbackText = focused.text;
       client = clientFromFocusedText(clientFallbackText, clientBox);
     }
 
-    // Data: segunda leitura exclusiva do quadro superior direito.
+    // Data: 1ª leitura focada no quadro inteiro Número da Proposta/Data.
     if (!date.value) {
-      onProgress?.(91);
-      const dateBox = ratioToBox(pageBox, FALLBACK_ROI.date);
-      const preparedDate = makeOcrImage(loaded.image, dateBox, 1500, 1.12);
+      onProgress?.(86);
+      const broadDateBox = ratioToBox(contentBox, FOCUSED_ROI.dateBroad);
+      const broadPrepared = makeOcrImage(loaded.image, broadDateBox, 2100, 1.05);
 
-      let focusedDate = await recognizeRegion(worker, preparedDate.dataUrl, PSM.SINGLE_BLOCK);
-      dateFallbackText = focusedDate.text;
-      let value = extractAndValidateDate(dateFallbackText);
+      const broad = await recognizeRegion(worker, broadPrepared.dataUrl, PSM.SPARSE_TEXT);
+      dateFallbackText = broad.text;
+      let value = extractAndValidateDate(broad.text);
+      let chosenBox = broadDateBox;
 
-      // Se ainda falhar, uma última passagem somente com caracteres de data.
+      // 2ª leitura: somente a linha inferior do quadro (onde fica a data).
       if (!value) {
-        focusedDate = await recognizeRegion(
+        onProgress?.(90);
+        const valueBox = ratioToBox(contentBox, FOCUSED_ROI.dateValue);
+        const valuePrepared = makeOcrImage(loaded.image, valueBox, 1800, 1.0);
+
+        const strict = await recognizeRegion(
           worker,
-          preparedDate.dataUrl,
+          valuePrepared.dataUrl,
           PSM.SPARSE_TEXT,
-          "0123456789/.- |",
+          "0123456789/.- ",
         );
-        dateFallbackText = `${dateFallbackText}\n${focusedDate.text}`.trim();
-        value = extractAndValidateDate(focusedDate.text) || extractAndValidateDate(dateFallbackText);
+
+        dateFallbackText = `${dateFallbackText}\n${strict.text}`.trim();
+        value = extractAndValidateDate(strict.text) || extractAndValidateDate(dateFallbackText);
+        chosenBox = valueBox;
+
+        // 3ª leitura: mesma região em SINGLE_LINE, útil para fontes muito pequenas.
+        if (!value) {
+          onProgress?.(93);
+          const lineRead = await recognizeRegion(
+            worker,
+            valuePrepared.dataUrl,
+            PSM.SINGLE_LINE,
+            "0123456789/.- ",
+          );
+          dateFallbackText = `${dateFallbackText}\n${lineRead.text}`.trim();
+          value = extractAndValidateDate(lineRead.text) || extractAndValidateDate(dateFallbackText);
+        }
       }
 
       if (value) {
-        date = { value, raw: dateFallbackText, bbox: dateBox };
+        date = { value, raw: dateFallbackText, bbox: chosenBox };
       }
     }
 
@@ -876,22 +930,22 @@ export async function performCasaDoAcoOCR(
           "Telefone não localizado perto da âncora Celular.",
         ),
         makeLog(
-          dateFallbackText ? "Data — leitura focada do quadro superior direito" : "Data — campo da proposta",
+          dateFallbackText ? "Data — leitura focada do quadro da proposta" : "Data — campo da proposta",
           "Data",
           date.raw || dateFallbackText,
           date.value,
           dateFallbackText
-            ? "Data recuperada por uma segunda leitura somente do quadro da data."
+            ? "Data recuperada por leituras ampliadas somente do quadro Número da Proposta/Data."
             : "Data DD/MM/AAAA identificada no cabeçalho da proposta.",
-          "Data válida não foi localizada nem na página inteira nem no quadro focado.",
+          "Data válida não localizada no campo da proposta.",
         ),
         makeLog(
           "Valor — Total da proposta",
           "Valor",
           amount.raw,
           amount.value ? `R$ ${amount.value}` : "",
-          "Valor extraído somente de Total da proposta / Valor Total.",
-          "Campo Total da proposta não localizado. Preços de itens foram ignorados.",
+          "Valor extraído exclusivamente do campo Total da proposta.",
+          "Campo Total da proposta não localizado. Outros valores foram ignorados.",
         ),
       ],
       detectedBoxes: boxes,
