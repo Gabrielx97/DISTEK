@@ -38,7 +38,7 @@ import {
 
 const STORAGE_KEY = "casa-do-aco-followup-v5";
 type AppTab = "Painel" | "Novo follow-up" | "Follow-ups" | "Clientes" | "Ranking" | "Relatórios" | "Configurações";
-type QueueFilter = "todos" | "hoje" | "amanha" | "data" | "atrasados" | "quentes" | "ganhos";
+type QueueFilter = "todos" | "hoje" | "amanha" | "data" | "atrasados" | "quentes" | "vendidos" | "perdidos";
 type FollowUpOutcome = "won" | "no-answer" | "later" | "lost";
 type ScheduleMode = "today" | "tomorrow" | "custom";
 
@@ -266,14 +266,17 @@ function Dashboard({ items, todayKey, today, overdue, hot, active, recovered, op
 function QueueRow({ item, todayKey, onOutcome }: { item: FollowUpItem; todayKey: string; onOutcome: (item: FollowUpItem, outcome: FollowUpOutcome, returnDate?: string) => void }) {
   const [open, setOpen] = useState(false);
   const [returnDate, setReturnDate] = useState(tomorrowKey());
-  const isOverdue = !!item.scheduledDate && item.scheduledDate < todayKey && ["pending", "rescheduled"].includes(item.status);
+  const isActive = ["pending", "rescheduled"].includes(item.status);
+  const isWon = item.status === "won";
+  const isLost = item.status === "lost";
+  const isOverdue = !!item.scheduledDate && item.scheduledDate < todayKey && isActive;
 
   const runOutcome = (outcome: FollowUpOutcome) => {
     onOutcome(item, outcome, outcome === "later" ? returnDate : undefined);
     setOpen(false);
   };
 
-  return <div className="p-4"><div className="flex flex-col gap-4 lg:flex-row lg:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-bold text-slate-200">{item.clientName}</p><TemperatureBadge priority={item.priority} />{isOverdue && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-300">ATRASADO</span>}</div><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.phone}</span><span>{formatCurrencyBRL(item.budgetAmount)}</span><span>{item.reason}</span><span>{item.sellerName || "Sem vendedor"}</span></div></div><div className="flex items-center gap-3"><div className="text-right"><p className="text-xs font-semibold text-slate-300">{scheduleLabel(item.scheduledDate, todayKey)}</p><p className="text-[10px] text-slate-600">{item.scheduledTime}</p></div>{["pending", "rescheduled"].includes(item.status) && <button onClick={() => setOpen((value) => !value)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-black text-white hover:bg-blue-500">Fazer follow-up</button>}</div></div>
+  return <div className={`p-4 ${isLost ? "bg-red-950/5" : isWon ? "bg-emerald-950/5" : ""}`}><div className="flex flex-col gap-4 lg:flex-row lg:items-center"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="truncate text-sm font-bold text-slate-200">{item.clientName}</p><TemperatureBadge priority={item.priority} />{isWon && <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-black text-emerald-300"><CheckCircle2 className="h-3 w-3" />VENDIDO</span>}{isLost && <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[10px] font-black text-red-300"><XCircle className="h-3 w-3" />PERDIDO</span>}{isOverdue && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[10px] font-bold text-red-300">ATRASADO</span>}</div><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{item.phone}</span><span>{formatCurrencyBRL(item.budgetAmount)}</span><span>{item.reason}</span><span>{item.sellerName || "Sem vendedor"}</span></div></div><div className="flex items-center gap-3"><div className="text-right"><p className="text-xs font-semibold text-slate-300">{scheduleLabel(item.scheduledDate, todayKey)}</p><p className="text-[10px] text-slate-600">{item.scheduledTime}</p></div>{isActive ? <button onClick={() => setOpen((value) => !value)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-black text-white hover:bg-blue-500">Fazer follow-up</button> : isWon ? <span className="inline-flex min-w-[118px] items-center justify-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs font-black text-emerald-300"><CheckCircle2 className="h-4 w-4" />VENDIDO</span> : isLost ? <span className="inline-flex min-w-[118px] items-center justify-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-2.5 text-xs font-black text-red-300"><XCircle className="h-4 w-4" />PERDIDO</span> : <span className="inline-flex min-w-[118px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-400">CONCLUÍDO</span>}</div></div>
     {open && <div className="mt-4 rounded-xl border border-slate-800 bg-[#080b10] p-4"><p className="text-xs font-bold text-white">Qual foi o resultado deste contato?</p><p className="mt-1 text-[11px] text-slate-600">O sistema só reagenda quando o resultado pedir uma nova tentativa.</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><button onClick={() => runOutcome("won")} className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-left text-xs font-bold text-emerald-300">Comprou<span className="mt-1 block text-[10px] font-normal text-emerald-400/60">Encerra e conta conversão</span></button><button onClick={() => runOutcome("no-answer")} className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-left text-xs font-bold text-amber-300">Não respondeu<span className="mt-1 block text-[10px] font-normal text-amber-400/60">Nova tentativa amanhã 09:00</span></button><button onClick={() => runOutcome("lost")} className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-left text-xs font-bold text-red-300">Perdeu<span className="mt-1 block text-[10px] font-normal text-red-400/60">Encerra sem conversão</span></button><div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3"><p className="text-xs font-bold text-blue-300">Retornar depois</p><input type="date" min={todayKey} value={returnDate} onChange={(e) => setReturnDate(e.target.value)} className="mt-2 h-8 w-full rounded-lg border border-blue-500/20 bg-black/20 px-2 text-[11px] text-blue-100" /><button onClick={() => runOutcome("later")} className="mt-2 w-full rounded-lg bg-blue-600 px-2 py-1.5 text-[10px] font-bold text-white">Agendar</button></div></div></div>}
   </div>;
 }
@@ -371,6 +374,16 @@ function FollowUps({ items, todayKey, onOutcome }: { items: FollowUpItem[]; toda
   const tomorrow = tomorrowKey();
   const todayCount = items.filter((item) => item.scheduledDate === todayKey && activeStatuses.includes(item.status)).length;
   const tomorrowCount = items.filter((item) => item.scheduledDate === tomorrow && activeStatuses.includes(item.status)).length;
+  const soldCount = items.filter((item) => item.status === "won").length;
+  const lostCount = items.filter((item) => item.status === "lost").length;
+
+  const statusRank = (item: FollowUpItem) => {
+    if (activeStatuses.includes(item.status)) return 0;
+    if (item.status === "won") return 1;
+    if (item.status === "completed") return 2;
+    if (item.status === "lost") return 3;
+    return 2;
+  };
 
   const filtered = items.filter((item) => {
     const text = `${item.clientName} ${item.phone} ${item.sellerName || ""}`.toLowerCase();
@@ -380,9 +393,16 @@ function FollowUps({ items, todayKey, onOutcome }: { items: FollowUpItem[]; toda
     if (filter === "data") return item.scheduledDate === filterDate && activeStatuses.includes(item.status);
     if (filter === "atrasados") return !!item.scheduledDate && item.scheduledDate < todayKey && activeStatuses.includes(item.status);
     if (filter === "quentes") return item.priority === "high" && activeStatuses.includes(item.status);
-    if (filter === "ganhos") return item.status === "won";
+    if (filter === "vendidos") return item.status === "won";
+    if (filter === "perdidos") return item.status === "lost";
     return true;
-  }).sort((a, b) => (a.scheduledDate || "9999").localeCompare(b.scheduledDate || "9999") || a.scheduledTime.localeCompare(b.scheduledTime));
+  }).sort((a, b) => {
+    if (filter === "todos") {
+      const rankDifference = statusRank(a) - statusRank(b);
+      if (rankDifference !== 0) return rankDifference;
+    }
+    return (a.scheduledDate || "9999").localeCompare(b.scheduledDate || "9999") || a.scheduledTime.localeCompare(b.scheduledTime);
+  });
 
   const labels: Record<QueueFilter, string> = {
     todos: "Todos",
@@ -391,10 +411,11 @@ function FollowUps({ items, todayKey, onOutcome }: { items: FollowUpItem[]; toda
     data: "Data específica",
     atrasados: "Atrasados",
     quentes: "Quentes",
-    ganhos: "Ganhos",
+    vendidos: `Vendidos (${soldCount})`,
+    perdidos: `Perdidos (${lostCount})`,
   };
 
-  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Central de follow-ups</h1><p className="mt-2 text-sm text-slate-500">Veja o que precisa ser feito hoje, amanhã ou em qualquer data escolhida.</p></div><div className="flex flex-col gap-3"><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex flex-wrap gap-2">{(["hoje", "amanha", "data", "atrasados", "quentes", "todos", "ganhos"] as QueueFilter[]).map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${filter === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-950 text-slate-500"}`}>{labels[value]}</button>)}</div><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-600" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, telefone ou vendedor" className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs outline-none lg:w-80" /></div></div>{filter === "data" && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3"><CalendarDays className="h-4 w-4 text-blue-400" /><span className="text-xs text-slate-500">Mostrar follow-ups de:</span><input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="h-9 rounded-lg border border-slate-800 bg-[#080b10] px-3 text-xs text-white" /><span className="text-xs font-semibold text-slate-300">{filtered.length} agendado(s)</span></div>}</div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="divide-y divide-slate-900">{filtered.length ? filtered.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onOutcome={onOutcome} />) : <div className="p-10 text-center"><p className="text-sm font-semibold text-slate-400">Nenhum follow-up nesta seleção.</p><p className="mt-1 text-xs text-slate-600">Escolha outra data ou cadastre um novo orçamento.</p></div>}</div></div></div>;
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Central de follow-ups</h1><p className="mt-2 text-sm text-slate-500">Veja o que precisa ser feito hoje, amanhã ou em qualquer data escolhida.</p></div><div className="flex flex-col gap-3"><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex flex-wrap gap-2">{(["hoje", "amanha", "data", "atrasados", "quentes", "todos", "vendidos", "perdidos"] as QueueFilter[]).map((value) => <button key={value} onClick={() => setFilter(value)} className={`rounded-xl border px-3 py-2 text-xs font-semibold ${filter === value ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-slate-800 bg-slate-950 text-slate-500"}`}>{labels[value]}</button>)}</div><div className="relative"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-600" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar cliente, telefone ou vendedor" className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs outline-none lg:w-80" /></div></div>{filter === "data" && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3"><CalendarDays className="h-4 w-4 text-blue-400" /><span className="text-xs text-slate-500">Mostrar follow-ups de:</span><input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="h-9 rounded-lg border border-slate-800 bg-[#080b10] px-3 text-xs text-white" /><span className="text-xs font-semibold text-slate-300">{filtered.length} agendado(s)</span></div>}</div><div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60"><div className="divide-y divide-slate-900">{filtered.length ? filtered.map((item) => <QueueRow key={item.id} item={item} todayKey={todayKey} onOutcome={onOutcome} />) : <div className="p-10 text-center"><p className="text-sm font-semibold text-slate-400">Nenhum follow-up nesta seleção.</p><p className="mt-1 text-xs text-slate-600">Escolha outra data ou cadastre um novo orçamento.</p></div>}</div></div></div>;
 }
 
 function Clients({ items }: { items: FollowUpItem[] }) {
