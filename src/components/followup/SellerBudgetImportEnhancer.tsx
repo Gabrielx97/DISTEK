@@ -7,19 +7,22 @@ const PDFJS_MODULE_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/
 const PDFJS_WORKER_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
 
 function findSellerBudgetTarget(): HTMLElement | null {
-  const sellerMode = Array.from(document.querySelectorAll("div")).some(
-    (element) => element.textContent?.trim() === "Área do vendedor",
-  );
-  if (!sellerMode) return null;
+  const sellerRoot = document.querySelector<HTMLElement>("[data-seller-portal='true']");
+  if (!sellerRoot) return null;
 
-  const heading = Array.from(document.querySelectorAll("h1")).find(
-    (element) => element.textContent?.trim() === "Cadastrar orçamento.",
-  );
+  const heading = Array.from(sellerRoot.querySelectorAll("h1")).find((element) => {
+    const text = element.textContent?.trim();
+    return text === "Orçamento → próxima ação." || text === "Cadastrar orçamento.";
+  });
+
   return heading?.parentElement ?? null;
 }
 
 function findNativeSellerImageInput(): HTMLInputElement | null {
-  const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+  const sellerRoot = document.querySelector<HTMLElement>("[data-seller-portal='true']");
+  if (!sellerRoot) return null;
+
+  const inputs = Array.from(sellerRoot.querySelectorAll<HTMLInputElement>('input[type="file"]'));
   return inputs.find((input) => input.accept.split(",").some((value) => value.trim() === "image/*")) ?? null;
 }
 
@@ -77,16 +80,6 @@ async function renderPdfFirstPage(file: File): Promise<Blob> {
   return blob;
 }
 
-function clipboardImage(event: ClipboardEvent): File | null {
-  const file = Array.from(event.clipboardData?.files ?? []).find((entry) => entry.type.startsWith("image/"));
-  if (file) return file;
-
-  const item = Array.from(event.clipboardData?.items ?? []).find(
-    (entry) => entry.kind === "file" && entry.type.startsWith("image/"),
-  );
-  return item?.getAsFile() ?? null;
-}
-
 export function SellerBudgetImportEnhancer() {
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const [convertingPdf, setConvertingPdf] = useState(false);
@@ -113,7 +106,7 @@ export function SellerBudgetImportEnhancer() {
       const sent = sendImageToNativeSellerFlow(imageBlob, `${file.name.replace(/\.pdf$/i, "")}-pagina-1.png`);
       if (sent) {
         toast.info("PDF convertido em imagem", {
-          description: "Agora ele será lido pelo mesmo OCR usado no formulário.",
+          description: "A leitura agora usa o mesmo formulário e o mesmo OCR da imagem.",
         });
       }
     } catch (error) {
@@ -128,7 +121,7 @@ export function SellerBudgetImportEnhancer() {
   const pasteFromClipboard = async () => {
     if (!navigator.clipboard?.read) {
       toast.info("Cole o orçamento com Ctrl+V", {
-        description: "Clique nesta tela e pressione Ctrl+V com a imagem do orçamento copiada.",
+        description: "O Ctrl+V usa diretamente o mesmo leitor do formulário.",
       });
       return;
     }
@@ -150,20 +143,6 @@ export function SellerBudgetImportEnhancer() {
     }
   };
 
-  useEffect(() => {
-    if (!target) return;
-
-    const onPaste = (event: ClipboardEvent) => {
-      const file = clipboardImage(event);
-      if (!file) return;
-      event.preventDefault();
-      sendImageToNativeSellerFlow(file, file.name || "orcamento-colado.png");
-    };
-
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [target]);
-
   if (!target) return null;
 
   return createPortal(
@@ -172,7 +151,7 @@ export function SellerBudgetImportEnhancer() {
         <div>
           <p className="text-sm font-black text-white">Importar orçamento</p>
           <p className="mt-1 text-xs text-slate-500">
-            Imagem colada e PDF usam o mesmo leitor do formulário do vendedor.
+            Use Ctrl+V como no líder, ou envie um PDF para passar pelo mesmo leitor do formulário.
           </p>
         </div>
         {convertingPdf && <span className="shrink-0 text-xs font-bold text-blue-300">Convertendo PDF…</span>}
@@ -211,7 +190,7 @@ export function SellerBudgetImportEnhancer() {
       />
 
       <p className="mt-3 text-[10px] text-slate-600">
-        Também funciona colando direto com Ctrl+V. O PDF é convertido para imagem e passa pelo mesmo OCR.
+        O Ctrl+V é processado pelo próprio formulário, sem um segundo OCR paralelo.
       </p>
     </div>,
     target,
