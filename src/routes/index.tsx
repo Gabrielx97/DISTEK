@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AuthPortalApp } from "@/components/followup/AuthPortalApp";
+import { SupabaseAuthApp } from "@/components/followup/SupabaseAuthApp";
 import { ConditionalFreeReasonEnhancer } from "@/components/followup/ConditionalFreeReasonEnhancer";
 
 export const Route = createFileRoute("/")({
@@ -9,7 +9,7 @@ export const Route = createFileRoute("/")({
 function FollowUpPage() {
   return (
     <>
-      <AuthPortalApp />
+      <SupabaseAuthApp />
       <ConditionalFreeReasonEnhancer />
     </>
   );
