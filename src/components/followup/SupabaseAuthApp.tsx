@@ -110,7 +110,7 @@ export function SupabaseAuthApp() {
     <div className="border-b border-blue-500/10 bg-[#070a10] text-slate-200">
       <div className="mx-auto flex min-h-12 max-w-[1500px] items-center gap-3 px-4 lg:px-7">
         <ShieldCheck className="h-4 w-4 text-blue-400" />
-        <div className="min-w-0 flex-1"><p className="truncate text-xs font-bold text-white">Sessão do líder • {profile.display_name}</p><p className="truncate text-[10px] text-slate-600">{profile.email} • Supabase conectado</p></div>
+        <div className="min-w-0 flex-1"><p className="truncate text-xs font-bold text-white">Sessão do líder • {profile.display_name}</p><p className="truncate text-[10px] text-slate-600">{profile.email}</p></div>
         <button onClick={() => setAccessOpen(true)} className="inline-flex h-9 items-center gap-2 rounded-xl border border-blue-500/25 bg-blue-500/10 px-3 text-xs font-black text-blue-300"><Users className="h-4 w-4" />Acessos</button>
         <button onClick={() => void logout()} className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs font-bold text-slate-400"><LogOut className="h-4 w-4" />Sair</button>
       </div>
@@ -147,17 +147,17 @@ function SupabaseLogin({ legacyLeader }: { legacyLeader: boolean }) {
     });
     setBusy(false);
     if (error) return toast.error("Não foi possível cadastrar", { description: error.message });
-    if (!data.session) toast.success("Cadastro criado", { description: "Confirme o e-mail enviado pela Supabase e depois entre com sua senha." });
+    if (!data.session) toast.success("Cadastro criado", { description: "Cadastro recebido. Aguarde a aprovação do líder." });
     else toast.success("Cadastro criado", { description: legacyLeader ? "Entre na etapa de ativação do líder." : "Agora aguarde a aprovação do líder." });
   };
 
-  return <AuthLayout icon={<LockKeyhole className="h-7 w-7" />} title={mode === "login" ? "Entrar no FollowUp PRO" : "Criar acesso"} subtitle={mode === "login" ? "Acesse seus dados salvos no Supabase." : "O vendedor fica aguardando aprovação do líder."}>
+  return <AuthLayout icon={<LockKeyhole className="h-7 w-7" />} title={mode === "login" ? "Entrar no FollowUp PRO" : "Criar acesso"} subtitle={mode === "login" ? "Acesse sua conta para continuar." : "O vendedor fica aguardando aprovação do líder."}>
     <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
       <button type="button" onClick={() => setMode("login")} className={`rounded-lg px-3 py-2 text-xs font-bold ${mode === "login" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Entrar</button>
       <button type="button" onClick={() => setMode("register")} className={`rounded-lg px-3 py-2 text-xs font-bold ${mode === "register" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Cadastrar</button>
     </div>
     {mode === "login" ? <form onSubmit={login} className="space-y-4"><AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" /><AuthInput label="Senha" type="password" value={password} onChange={setPassword} placeholder="Sua senha" /><button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><LogIn className="h-4 w-4" />{busy ? "Entrando…" : "Entrar"}</button></form> : <form onSubmit={register} className="space-y-4"><AuthInput label="Nome" value={name} onChange={setName} placeholder="Seu nome" /><AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" /><AuthInput label="Crie uma senha" type="password" value={password} onChange={setPassword} placeholder="Mínimo 6 caracteres" /><button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><UserPlus className="h-4 w-4" />{busy ? "Criando…" : "Cadastrar"}</button></form>}
-    {legacyLeader && <div className="mt-5 rounded-xl border border-blue-500/20 bg-blue-500/[.05] p-3 text-[11px] text-blue-200">Este navegador já possui o antigo acesso de líder. Cadastre ou entre com sua conta do Supabase; na próxima tela você poderá ativar o perfil de líder.</div>}
+    {legacyLeader && <div className="mt-5 rounded-xl border border-blue-500/20 bg-blue-500/[.05] p-3 text-[11px] text-blue-200">Este navegador já possui o antigo acesso de líder. Cadastre ou entre com sua conta; na próxima tela você poderá ativar o perfil de líder.</div>}
   </AuthLayout>;
 }
 
@@ -170,14 +170,14 @@ function LeaderActivation({ profile, onActivated, onLogout }: { profile: Profile
     const { error } = await supabase.rpc("claim_first_leader", { p_code: code.trim().toUpperCase() });
     setBusy(false);
     if (error) return toast.error("Não foi possível ativar o líder", { description: error.message });
-    toast.success("Líder ativado no Supabase");
+    toast.success("Acesso de líder ativado");
     onActivated();
   };
-  return <AuthLayout icon={<ShieldCheck className="h-7 w-7" />} title="Ativar líder no Supabase" subtitle={`Conta conectada: ${profile.email}`}><form onSubmit={activate} className="space-y-4"><AuthInput label="Código de ativação do líder" value={code} onChange={setCode} placeholder="FU-XXXX-XXXX-XXXX" /><button disabled={busy} className="h-12 w-full rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50">{busy ? "Ativando…" : "Ativar meu acesso de líder"}</button><button type="button" onClick={onLogout} className="h-10 w-full rounded-xl border border-slate-800 text-xs font-bold text-slate-400">Sair</button></form></AuthLayout>;
+  return <AuthLayout icon={<ShieldCheck className="h-7 w-7" />} title="Ativar acesso de líder" subtitle={`Conta conectada: ${profile.email}`}><form onSubmit={activate} className="space-y-4"><AuthInput label="Código de ativação do líder" value={code} onChange={setCode} placeholder="FU-XXXX-XXXX-XXXX" /><button disabled={busy} className="h-12 w-full rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50">{busy ? "Ativando…" : "Ativar meu acesso de líder"}</button><button type="button" onClick={onLogout} className="h-10 w-full rounded-xl border border-slate-800 text-xs font-bold text-slate-400">Sair</button></form></AuthLayout>;
 }
 
 function PendingAccess({ profile, onLogout }: { profile: Profile; onLogout: () => void }) {
-  return <StatusScreen icon={<Clock3 className="h-7 w-7" />} title="Aguardando aprovação" subtitle="Sua solicitação já está no banco. Assim que o líder aprovar, seu acesso será liberado." email={profile.email} onLogout={onLogout} />;
+  return <StatusScreen icon={<Clock3 className="h-7 w-7" />} title="Aguardando aprovação" subtitle="Sua solicitação já foi recebida. Assim que o líder aprovar, seu acesso será liberado." email={profile.email} onLogout={onLogout} />;
 }
 
 function StatusScreen({ icon, title, subtitle, email, onLogout }: { icon: ReactNode; title: string; subtitle: string; email: string; onLogout: () => void }) {
@@ -209,7 +209,7 @@ function SupabaseAccessManager({ onClose }: { onClose: () => void }) {
   const approved = sellers.filter((profile) => profile.status === "approved");
   const rejected = sellers.filter((profile) => profile.status === "rejected");
 
-  return <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/75 p-4 pt-8 backdrop-blur-sm"><div className="w-full max-w-4xl rounded-2xl border border-slate-800 bg-[#080b10] text-slate-100 shadow-2xl"><div className="flex items-center justify-between border-b border-slate-800 p-5"><div><h2 className="text-xl font-black text-white">Controle de acessos</h2><p className="mt-1 text-xs text-slate-500">Solicitações agora vêm diretamente do Supabase.</p></div><button onClick={onClose} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-800 text-slate-500"><XCircle className="h-4 w-4" /></button></div><div className="p-5">{loading ? <p className="text-sm text-slate-500">Carregando…</p> : <div className="space-y-7"><AccessSection title={`Pendentes (${pending.length})`} tone="amber" profiles={pending} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /><AccessSection title={`Aprovados (${approved.length})`} tone="emerald" profiles={approved} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /><AccessSection title={`Bloqueados (${rejected.length})`} tone="red" profiles={rejected} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /></div>}</div></div></div>;
+  return <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/75 p-4 pt-8 backdrop-blur-sm"><div className="w-full max-w-4xl rounded-2xl border border-slate-800 bg-[#080b10] text-slate-100 shadow-2xl"><div className="flex items-center justify-between border-b border-slate-800 p-5"><div><h2 className="text-xl font-black text-white">Controle de acessos</h2><p className="mt-1 text-xs text-slate-500">Solicitações de acesso dos vendedores.</p></div><button onClick={onClose} className="grid h-9 w-9 place-items-center rounded-xl border border-slate-800 text-slate-500"><XCircle className="h-4 w-4" /></button></div><div className="p-5">{loading ? <p className="text-sm text-slate-500">Carregando…</p> : <div className="space-y-7"><AccessSection title={`Pendentes (${pending.length})`} tone="amber" profiles={pending} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /><AccessSection title={`Aprovados (${approved.length})`} tone="emerald" profiles={approved} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /><AccessSection title={`Bloqueados (${rejected.length})`} tone="red" profiles={rejected} onApprove={(p) => void updateStatus(p, "approved")} onBlock={(p) => void updateStatus(p, "rejected")} /></div>}</div></div></div>;
 }
 
 function AccessSection({ title, tone, profiles, onApprove, onBlock }: { title: string; tone: "amber" | "emerald" | "red"; profiles: Profile[]; onApprove: (profile: Profile) => void; onBlock: (profile: Profile) => void }) {
@@ -220,7 +220,7 @@ function AccessSection({ title, tone, profiles, onApprove, onBlock }: { title: s
 function LoadingScreen({ text }: { text: string }) { return <div className="grid min-h-screen place-items-center bg-[#05070a] text-sm font-bold text-slate-400">{text}</div>; }
 
 function AuthLayout({ icon, title, subtitle, children }: { icon: ReactNode; title: string; subtitle: string; children: ReactNode }) {
-  return <div className="grid min-h-screen place-items-center bg-[#05070a] p-4 text-slate-100"><div className="w-full max-w-md"><div className="mb-5 flex items-center justify-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-2xl border border-blue-500/30 bg-blue-500/10 text-blue-400">{icon}</span><div><div className="text-xl font-black text-white">FollowUp <span className="text-blue-400">PRO</span></div><div className="text-[10px] uppercase tracking-[.18em] text-slate-600">Casa do Aço • Supabase</div></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-6 shadow-2xl"><h1 className="text-2xl font-black text-white">{title}</h1><p className="mt-2 text-sm text-slate-500">{subtitle}</p><div className="mt-6">{children}</div></div></div></div>;
+  return <div className="grid min-h-screen place-items-center bg-[#05070a] p-4 text-slate-100"><div className="w-full max-w-md"><div className="mb-5 flex items-center justify-center gap-3"><span className="grid h-12 w-12 place-items-center rounded-2xl border border-blue-500/30 bg-blue-500/10 text-blue-400">{icon}</span><div><div className="text-xl font-black text-white">FollowUp <span className="text-blue-400">PRO</span></div><div className="text-[10px] uppercase tracking-[.18em] text-slate-600">Casa do Aço</div></div></div><div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-6 shadow-2xl"><h1 className="text-2xl font-black text-white">{title}</h1><p className="mt-2 text-sm text-slate-500">{subtitle}</p><div className="mt-6">{children}</div></div></div></div>;
 }
 
 function AuthInput({ label, value, onChange, type = "text", placeholder }: { label: string; value: string; onChange: (value: string) => void; type?: string; placeholder: string }) {
