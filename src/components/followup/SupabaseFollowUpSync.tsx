@@ -85,6 +85,15 @@ function fromDb(row: DbFollowUp): FollowUpItem {
   };
 }
 
+function mergeLocalOnlyFields(remoteItems: FollowUpItem[], localItems: FollowUpItem[]) {
+  const localById = new Map(localItems.map((item) => [item.id, item]));
+  return remoteItems.map((remote) => {
+    const local = localById.get(remote.id);
+    if (!local?.quoteImage || remote.quoteImage) return remote;
+    return { ...remote, quoteImage: local.quoteImage };
+  });
+}
+
 function toDb(item: FollowUpItem, userId: string, role: Role, profiles: ProfileRow[]) {
   const matchingSeller = profiles.find((profile) => profile.display_name.trim().toLowerCase() === (item.sellerName || "").trim().toLowerCase());
   const sellerUserId = role === "seller" ? userId : matchingSeller?.id ?? null;
@@ -154,9 +163,11 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
         const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
         if (error) throw error;
-        const remoteItems = ((data || []) as DbFollowUp[]).map(fromDb);
+        const localItems = readLocalItems();
+        const remoteItems = mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
         const remoteJson = JSON.stringify(remoteItems);
-        if (window.localStorage.getItem(FOLLOWUP_STORAGE_KEY) !== remoteJson) {
+        const localJson = JSON.stringify(localItems);
+        if (localJson !== remoteJson) {
           window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, remoteJson);
           lastLocalRef.current = remoteJson;
           window.dispatchEvent(new Event(SYNC_EVENT));
@@ -204,8 +215,8 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
         if (role === "leader") writeApprovedSellers(profiles);
         const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
         if (error) throw error;
-        const remoteItems = ((data || []) as DbFollowUp[]).map(fromDb);
         const localItems = readLocalItems();
+        const remoteItems = mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
 
         if (role === "leader" && remoteItems.length === 0 && localItems.length > 0) {
           const rows = localItems.map((item) => toDb(item, userId, role, profiles));
@@ -236,8 +247,8 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
     };
   }, [role, userId]);
 
-  if (!ready) return <div className="grid min-h-screen place-items-center bg-[#05070a] text-sm font-bold text-slate-400">Sincronizando dados com o Supabase…</div>;
-  if (errorText) return <div className="grid min-h-screen place-items-center bg-[#05070a] p-6 text-center text-sm text-red-300">Não foi possível carregar os dados do Supabase: {errorText}</div>;
+  if (!ready) return <div className="grid min-h-screen place-items-center bg-[#05070a] text-sm font-bold text-slate-400">Sincronizando dados…</div>;
+  if (errorText) return <div className="grid min-h-screen place-items-center bg-[#05070a] p-6 text-center text-sm text-red-300">Não foi possível carregar os dados: {errorText}</div>;
   return <>{children}</>;
 }
 
