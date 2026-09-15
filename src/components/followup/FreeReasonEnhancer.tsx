@@ -95,10 +95,7 @@ function waitForCreatedItem(beforeIds: Set<string>, customReason: string, attemp
   window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, JSON.stringify(patched));
 
   toast.success("Motivo livre salvo", { description: customReason });
-
-  // Recarrega uma vez para o estado React nascer já com o motivo livre como valor oficial,
-  // evitando que o motivo padrão (ex.: “Vai pensar”) reapareça na tela.
-  window.setTimeout(() => window.location.reload(), 120);
+  patchVisibleReasons();
 }
 
 function enhanceReasonForm() {
