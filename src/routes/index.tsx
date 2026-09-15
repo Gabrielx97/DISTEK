@@ -4,6 +4,7 @@ import { ConditionalFreeReasonEnhancer } from "@/components/followup/Conditional
 import { LegacyLeaderNoticeHider } from "@/components/followup/LegacyLeaderNoticeHider";
 import { RemoteSyncReload } from "@/components/followup/RemoteSyncReload";
 import { SellerBudgetImportEnhancer } from "@/components/followup/SellerBudgetImportEnhancer";
+import { LeaderDeleteFollowUpEnhancer } from "@/components/followup/LeaderDeleteFollowUpEnhancer";
 
 export const Route = createFileRoute("/")({
   component: FollowUpPage,
@@ -17,6 +18,7 @@ function FollowUpPage() {
       <LegacyLeaderNoticeHider />
       <RemoteSyncReload />
       <SellerBudgetImportEnhancer />
+      <LeaderDeleteFollowUpEnhancer />
     </>
   );
 }
