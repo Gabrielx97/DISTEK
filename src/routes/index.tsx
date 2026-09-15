@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LocalAuthApp } from "@/components/followup/LocalAuthApp";
+import { PublicAuthGate } from "@/components/followup/PublicAuthGate";
 import { ConditionalFreeReasonEnhancer } from "@/components/followup/ConditionalFreeReasonEnhancer";
 
 export const Route = createFileRoute("/")({
@@ -9,7 +9,7 @@ export const Route = createFileRoute("/")({
 function FollowUpPage() {
   return (
     <>
-      <LocalAuthApp />
+      <PublicAuthGate />
       <ConditionalFreeReasonEnhancer />
     </>
   );
