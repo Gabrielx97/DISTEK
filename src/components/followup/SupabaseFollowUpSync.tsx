@@ -48,6 +48,11 @@ function readLocalItems(): FollowUpItem[] {
   }
 }
 
+function writeLocalItems(items: FollowUpItem[], notify = false) {
+  window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, JSON.stringify(items));
+  if (notify) window.dispatchEvent(new Event(SYNC_EVENT));
+}
+
 function brDateToIso(value?: string) {
   if (!value) return null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -94,10 +99,40 @@ function mergeLocalOnlyFields(remoteItems: FollowUpItem[], localItems: FollowUpI
   });
 }
 
+function sellerNameForUser(profiles: ProfileRow[], userId: string) {
+  return profiles.find((profile) => profile.id === userId)?.display_name.trim().toLowerCase() ?? "";
+}
+
+function filterVisibleLocalItems(
+  items: FollowUpItem[],
+  role: Role,
+  userId: string,
+  profiles: ProfileRow[],
+  deletedIds: Set<string>,
+) {
+  const notDeleted = items.filter((item) => !deletedIds.has(item.id));
+  if (role === "leader") return notDeleted;
+
+  const ownName = sellerNameForUser(profiles, userId);
+  return notDeleted.filter((item) => (item.sellerName || "").trim().toLowerCase() === ownName);
+}
+
+function mergeRemoteWithUnsyncedLocal(remoteItems: FollowUpItem[], localItems: FollowUpItem[]) {
+  const remoteIds = new Set(remoteItems.map((item) => item.id));
+  const localOnly = localItems.filter((item) => !remoteIds.has(item.id));
+  return [...remoteItems, ...localOnly].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
 function toDb(item: FollowUpItem, userId: string, role: Role, profiles: ProfileRow[]) {
-  const matchingSeller = profiles.find((profile) => profile.display_name.trim().toLowerCase() === (item.sellerName || "").trim().toLowerCase());
+  const matchingSeller = profiles.find(
+    (profile) => profile.display_name.trim().toLowerCase() === (item.sellerName || "").trim().toLowerCase(),
+  );
   const sellerUserId = role === "seller" ? userId : matchingSeller?.id ?? null;
-  const sellerName = role === "seller" ? profiles.find((profile) => profile.id === userId)?.display_name ?? item.sellerName ?? null : item.sellerName ?? matchingSeller?.display_name ?? null;
+  const sellerName = role === "seller"
+    ? profiles.find((profile) => profile.id === userId)?.display_name ?? item.sellerName ?? null
+    : item.sellerName ?? matchingSeller?.display_name ?? null;
   const image = item.quoteImage && item.quoteImage.length < 500_000 ? item.quoteImage : null;
 
   return {
@@ -125,15 +160,22 @@ function toDb(item: FollowUpItem, userId: string, role: Role, profiles: ProfileR
   };
 }
 
-async function loadProfiles(role: Role): Promise<ProfileRow[]> {
-  if (role === "leader") {
-    const { data, error } = await supabase.from("profiles").select("id,display_name,email,role,status");
-    if (error) throw error;
-    return (data || []) as ProfileRow[];
-  }
+async function loadProfiles(): Promise<ProfileRow[]> {
   const { data, error } = await supabase.from("profiles").select("id,display_name,email,role,status");
   if (error) throw error;
   return (data || []) as ProfileRow[];
+}
+
+async function loadDeletedIds() {
+  const { data, error } = await supabase.from("followup_deletions").select("followup_id");
+  if (error) throw error;
+  return new Set((data || []).map((row) => String(row.followup_id)));
+}
+
+async function loadRemoteItems(localItems: FollowUpItem[]) {
+  const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
+  if (error) throw error;
+  return mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
 }
 
 function writeApprovedSellers(profiles: ProfileRow[]) {
@@ -147,7 +189,6 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
   const [ready, setReady] = useState(false);
   const [errorText, setErrorText] = useState("");
   const lastLocalRef = useRef("");
-  const profilesRef = useRef<ProfileRow[]>([]);
   const syncingRef = useRef(false);
 
   useEffect(() => {
@@ -156,27 +197,23 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
     const applyRemote = async () => {
       if (syncingRef.current) return;
 
-      // Nunca deixa uma leitura remota antiga sobrescrever um cadastro/alteração local
-      // que ainda está aguardando o próximo push para o banco.
       const localBeforePull = JSON.stringify(readLocalItems());
       if (lastLocalRef.current && localBeforePull !== lastLocalRef.current) return;
 
       syncingRef.current = true;
       try {
-        const profiles = await loadProfiles(role);
-        profilesRef.current = profiles;
+        const profiles = await loadProfiles();
+        const deletedIds = await loadDeletedIds();
         if (role === "leader") writeApprovedSellers(profiles);
 
-        const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
-        if (error) throw error;
-        const localItems = readLocalItems();
-        const remoteItems = mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
+        const localItems = filterVisibleLocalItems(readLocalItems(), role, userId, profiles, deletedIds);
+        const remoteItems = await loadRemoteItems(localItems);
         const remoteJson = JSON.stringify(remoteItems);
         const localJson = JSON.stringify(localItems);
+
         if (localJson !== remoteJson) {
-          window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, remoteJson);
+          writeLocalItems(remoteItems, true);
           lastLocalRef.current = remoteJson;
-          window.dispatchEvent(new Event(SYNC_EVENT));
         } else {
           lastLocalRef.current = remoteJson;
         }
@@ -187,22 +224,26 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
     const pushLocal = async () => {
       if (syncingRef.current) return;
-      const localItems = readLocalItems();
-      const localJson = JSON.stringify(localItems);
-      if (localJson === lastLocalRef.current) return;
       syncingRef.current = true;
       try {
-        const profiles = await loadProfiles(role);
-        profilesRef.current = profiles;
+        const profiles = await loadProfiles();
+        const deletedIds = await loadDeletedIds();
         if (role === "leader") writeApprovedSellers(profiles);
+
+        const rawLocalItems = readLocalItems();
+        const localItems = filterVisibleLocalItems(rawLocalItems, role, userId, profiles, deletedIds);
+        const localJson = JSON.stringify(localItems);
+
+        if (JSON.stringify(rawLocalItems) !== localJson) writeLocalItems(localItems, true);
+        if (localJson === lastLocalRef.current) return;
+
         const rows = localItems.map((item) => toDb(item, userId, role, profiles));
         if (rows.length) {
           const { error } = await supabase.from("followups").upsert(rows, { onConflict: "id" });
           if (error) throw error;
         }
 
-        // Sincronização nunca exclui registros. Exclusão é uma ação explícita do líder.
-        // Isso evita que um navegador com cache/lista incompleta apague dados de outro vendedor.
+        // Nunca há DELETE automático aqui. Excluir é ação exclusiva e explícita do líder.
         lastLocalRef.current = localJson;
       } finally {
         syncingRef.current = false;
@@ -211,24 +252,25 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
     const start = async () => {
       try {
-        const profiles = await loadProfiles(role);
-        profilesRef.current = profiles;
+        const profiles = await loadProfiles();
+        const deletedIds = await loadDeletedIds();
         if (role === "leader") writeApprovedSellers(profiles);
-        const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
-        if (error) throw error;
-        const localItems = readLocalItems();
-        const remoteItems = mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
 
-        if (role === "leader" && remoteItems.length === 0 && localItems.length > 0) {
-          const rows = localItems.map((item) => toDb(item, userId, role, profiles));
-          const { error: migrateError } = await supabase.from("followups").upsert(rows, { onConflict: "id" });
-          if (migrateError) throw migrateError;
-          lastLocalRef.current = JSON.stringify(localItems);
-        } else {
-          const remoteJson = JSON.stringify(remoteItems);
-          window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, remoteJson);
-          lastLocalRef.current = remoteJson;
+        const rawLocalItems = readLocalItems();
+        const localItems = filterVisibleLocalItems(rawLocalItems, role, userId, profiles, deletedIds);
+        const remoteItems = await loadRemoteItems(localItems);
+        const mergedItems = mergeRemoteWithUnsyncedLocal(remoteItems, localItems);
+        const remoteIds = new Set(remoteItems.map((item) => item.id));
+        const unsynced = mergedItems.filter((item) => !remoteIds.has(item.id));
+
+        if (unsynced.length) {
+          const rows = unsynced.map((item) => toDb(item, userId, role, profiles));
+          const { error } = await supabase.from("followups").upsert(rows, { onConflict: "id" });
+          if (error) throw error;
         }
+
+        writeLocalItems(mergedItems);
+        lastLocalRef.current = JSON.stringify(mergedItems);
         if (!cancelled) setReady(true);
       } catch (error) {
         if (!cancelled) {
@@ -239,8 +281,9 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
     };
 
     void start();
-    const localTimer = window.setInterval(() => void pushLocal().catch(console.error), 900);
-    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), 2500);
+    const localTimer = window.setInterval(() => void pushLocal().catch(console.error), 350);
+    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), 1800);
+
     return () => {
       cancelled = true;
       window.clearInterval(localTimer);
@@ -248,8 +291,12 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
     };
   }, [role, userId]);
 
-  if (!ready) return <div className="grid min-h-screen place-items-center bg-[#05070a] text-sm font-bold text-slate-400">Sincronizando dados…</div>;
-  if (errorText) return <div className="grid min-h-screen place-items-center bg-[#05070a] p-6 text-center text-sm text-red-300">Não foi possível carregar os dados: {errorText}</div>;
+  if (!ready) {
+    return <div className="grid min-h-screen place-items-center bg-[#05070a] text-sm font-bold text-slate-400">Sincronizando dados…</div>;
+  }
+  if (errorText) {
+    return <div className="grid min-h-screen place-items-center bg-[#05070a] p-6 text-center text-sm text-red-300">Não foi possível carregar os dados: {errorText}</div>;
+  }
   return <>{children}</>;
 }
 
