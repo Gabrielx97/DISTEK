@@ -155,6 +155,12 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
     const applyRemote = async () => {
       if (syncingRef.current) return;
+
+      // Nunca deixa uma leitura remota antiga sobrescrever um cadastro/alteração local
+      // que ainda está aguardando o próximo push para o banco.
+      const localBeforePull = JSON.stringify(readLocalItems());
+      if (lastLocalRef.current && localBeforePull !== lastLocalRef.current) return;
+
       syncingRef.current = true;
       try {
         const profiles = await loadProfiles(role);
@@ -194,14 +200,9 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
           const { error } = await supabase.from("followups").upsert(rows, { onConflict: "id" });
           if (error) throw error;
         }
-        const { data: existing, error: existingError } = await supabase.from("followups").select("id");
-        if (existingError) throw existingError;
-        const localIds = new Set(localItems.map((item) => item.id));
-        const deletedIds = (existing || []).map((row) => row.id as string).filter((id) => !localIds.has(id));
-        if (deletedIds.length) {
-          const { error: deleteError } = await supabase.from("followups").delete().in("id", deletedIds);
-          if (deleteError) throw deleteError;
-        }
+
+        // Sincronização nunca exclui registros. Exclusão é uma ação explícita do líder.
+        // Isso evita que um navegador com cache/lista incompleta apague dados de outro vendedor.
         lastLocalRef.current = localJson;
       } finally {
         syncingRef.current = false;
@@ -238,8 +239,8 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
     };
 
     void start();
-    const localTimer = window.setInterval(() => void pushLocal().catch(console.error), 1200);
-    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), 3500);
+    const localTimer = window.setInterval(() => void pushLocal().catch(console.error), 900);
+    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), 2500);
     return () => {
       cancelled = true;
       window.clearInterval(localTimer);
