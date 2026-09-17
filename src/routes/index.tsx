@@ -5,6 +5,7 @@ import { LegacyLeaderNoticeHider } from "@/components/followup/LegacyLeaderNotic
 import { SellerBudgetImportEnhancer } from "@/components/followup/SellerBudgetImportEnhancer";
 import { LeaderDeleteFollowUpEnhancer } from "@/components/followup/LeaderDeleteFollowUpEnhancer";
 import { FollowUpAllFilterEnhancer } from "@/components/followup/FollowUpAllFilterEnhancer";
+import { ImmediateFollowUpInsertSync } from "@/components/followup/ImmediateFollowUpInsertSync";
 
 export const Route = createFileRoute("/")({
   component: FollowUpPage,
@@ -14,6 +15,7 @@ function FollowUpPage() {
   return (
     <>
       <SyncedSupabaseAuthApp />
+      <ImmediateFollowUpInsertSync />
       <ConditionalFreeReasonEnhancer />
       <LegacyLeaderNoticeHider />
       <SellerBudgetImportEnhancer />
