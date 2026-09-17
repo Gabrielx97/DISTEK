@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { SupabaseAuthApp } from "@/components/followup/SupabaseAuthApp";
+import { SyncedSupabaseAuthApp } from "@/components/followup/SyncedSupabaseAuthApp";
 import { ConditionalFreeReasonEnhancer } from "@/components/followup/ConditionalFreeReasonEnhancer";
 import { LegacyLeaderNoticeHider } from "@/components/followup/LegacyLeaderNoticeHider";
-import { RemoteSyncReload } from "@/components/followup/RemoteSyncReload";
 import { SellerBudgetImportEnhancer } from "@/components/followup/SellerBudgetImportEnhancer";
 import { LeaderDeleteFollowUpEnhancer } from "@/components/followup/LeaderDeleteFollowUpEnhancer";
+import { FollowUpAllFilterEnhancer } from "@/components/followup/FollowUpAllFilterEnhancer";
 
 export const Route = createFileRoute("/")({
   component: FollowUpPage,
@@ -13,12 +13,12 @@ export const Route = createFileRoute("/")({
 function FollowUpPage() {
   return (
     <>
-      <SupabaseAuthApp />
+      <SyncedSupabaseAuthApp />
       <ConditionalFreeReasonEnhancer />
       <LegacyLeaderNoticeHider />
-      <RemoteSyncReload />
       <SellerBudgetImportEnhancer />
       <LeaderDeleteFollowUpEnhancer />
+      <FollowUpAllFilterEnhancer />
     </>
   );
 }
