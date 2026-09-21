@@ -470,7 +470,7 @@ function buildRanking(items: FollowUpItem[], sellers: SellerRecord[], todayKey: 
     const revenue = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
     const overdue = own.filter((item) => activeStatuses.includes(item.status) && !!item.scheduledDate && item.scheduledDate < todayKey).length;
     const completionRate = own.length ? completed.length / own.length * 100 : 0;
-    const conversionRate = completed.length ? won.length / completed.length * 100 : 0;
+    const conversionRate = own.length ? won.length / own.length * 100 : 0;
     const baseFollowUpPoints = own.length * 10;
     const conversionBonus = baseFollowUpPoints * (conversionRate / 100);
     const score = Math.round(baseFollowUpPoints + conversionBonus);
@@ -491,7 +491,7 @@ function ReportsView({ items, sellers, todayKey }: { items: FollowUpItem[]; sell
   const completed = items.filter((item) => ["won", "lost", "completed"].includes(item.status));
   const won = items.filter((item) => item.status === "won");
   const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
-  const conversion = completed.length ? won.length / completed.length * 100 : 0;
+  const conversion = items.length ? won.length / items.length * 100 : 0;
   const ranking = buildRanking(items, sellers, todayKey);
   return <div className="space-y-6"><div><h1 className="text-3xl font-black text-white">Relatórios</h1><p className="mt-2 text-sm text-slate-500">Indicadores construídos apenas com os dados reais que você cadastrar.</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><MetricCard title="Orçamentos" value={String(items.length)} subtitle="registrados no sistema" icon={<CalendarDays className="h-5 w-5" />} /><MetricCard title="Encerrados" value={String(completed.length)} subtitle="com resultado final" icon={<Phone className="h-5 w-5" />} /><MetricCard title="Conversão" value={`${conversion.toFixed(1)}%`} subtitle={`${won.length} venda(s)`} icon={<TrendingUp className="h-5 w-5" />} /><MetricCard title="Valor recuperado" value={formatCurrencyBRL(recovered)} subtitle="atribuído ao follow-up" icon={<CircleDollarSign className="h-5 w-5" />} /></div>{ranking.length ? <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5"><h2 className="font-bold text-white">Performance por vendedor</h2><div className="mt-5 space-y-4">{ranking.map((row) => <div key={row.seller.id}><div className="mb-2 flex items-center justify-between text-xs"><span className="font-semibold text-slate-300">{row.seller.name}</span><span className="text-slate-500">{row.completionRate.toFixed(0)}% concluído • {formatCurrencyBRL(row.revenue)}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-900"><div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.min(100, row.completionRate)}%` }} /></div></div>)}</div></div> : null}</div>;
 }
@@ -534,7 +534,7 @@ function SellerApp({ seller, sellers, items, setItems, onSellerChange, onBack }:
   const recovered = won.reduce((sum, item) => sum + (item.convertedAmount || item.budgetAmount), 0);
   const opportunity = active.reduce((sum, item) => sum + item.budgetAmount, 0);
   const completed = own.filter((item) => ["won", "lost", "completed"].includes(item.status));
-  const conversion = completed.length ? won.length / completed.length * 100 : 0;
+  const conversion = own.length ? won.length / own.length * 100 : 0;
   const updateItem = (id: string, patch: Partial<FollowUpItem>) => setItems((current) => current.map((item) => item.id === id ? { ...item, ...patch } : item));
   const applyOutcome = (item: FollowUpItem, outcome: Outcome, returnDate?: string) => applyFollowUpOutcome(item, outcome, updateItem, returnDate);
   const nav: Array<{ label: SellerTab; icon: ReactNode }> = [
