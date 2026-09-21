@@ -471,14 +471,16 @@ function buildRanking(items: FollowUpItem[], sellers: SellerRecord[], todayKey: 
     const overdue = own.filter((item) => activeStatuses.includes(item.status) && !!item.scheduledDate && item.scheduledDate < todayKey).length;
     const completionRate = own.length ? completed.length / own.length * 100 : 0;
     const conversionRate = completed.length ? won.length / completed.length * 100 : 0;
-    const score = Math.max(0, Math.round(completed.length * 10 + won.length * 35 + revenue / 200 - overdue * 4));
+    const baseFollowUpPoints = own.length * 10;
+    const conversionBonus = baseFollowUpPoints * (conversionRate / 100);
+    const score = Math.round(baseFollowUpPoints + conversionBonus);
     return { seller, total: own.length, completed: completed.length, won: won.length, revenue, overdue, completionRate, conversionRate, score };
-  }).sort((a, b) => b.score - a.score || b.revenue - a.revenue);
+  }).sort((a, b) => b.score - a.score || b.conversionRate - a.conversionRate || b.total - a.total);
 }
 
 function RankingView({ items, sellers, todayKey }: { items: FollowUpItem[]; sellers: SellerRecord[]; todayKey: string }) {
   const ranking = buildRanking(items, sellers, todayKey);
-  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Ranking dos vendedores</h1><p className="mt-2 text-sm text-slate-500">Só aparecem vendedores cadastrados por você.</p></div>{ranking.length ? <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60">{ranking.map((row, index) => <div key={row.seller.id} className="grid gap-4 border-b border-slate-900 p-5 last:border-0 lg:grid-cols-[50px_1.4fr_repeat(5,1fr)] lg:items-center"><div className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 font-black text-slate-400">{index + 1}</div><div><p className="font-bold text-white">{row.seller.name}</p><p className="text-[11px] text-slate-600">{row.score} pontos</p></div><RankValue label="Follow-ups" value={String(row.total)} /><RankValue label="Concluídos" value={String(row.completed)} /><RankValue label="Conversão" value={`${row.conversionRate.toFixed(1)}%`} /><RankValue label="Recuperado" value={formatCurrencyBRL(row.revenue)} /><RankValue label="Atrasados" value={String(row.overdue)} /></div>)}</div> : <EmptyPanel title="Cadastre seus vendedores." subtitle="O ranking começará a ser formado a partir dos dados reais." />}</div>;
+  return <div className="space-y-5"><div><h1 className="text-3xl font-black text-white">Ranking dos vendedores</h1><p className="mt-2 text-sm text-slate-500">Pontuação: 10 pontos por follow-up cadastrado + bônus proporcional à conversão.</p></div>{ranking.length ? <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-950/60">{ranking.map((row, index) => <div key={row.seller.id} className="grid gap-4 border-b border-slate-900 p-5 last:border-0 lg:grid-cols-[50px_1.4fr_repeat(5,1fr)] lg:items-center"><div className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 font-black text-slate-400">{index + 1}</div><div><p className="font-bold text-white">{row.seller.name}</p><p className="text-[11px] text-slate-600">{row.score} pontos</p></div><RankValue label="Follow-ups" value={String(row.total)} /><RankValue label="Concluídos" value={String(row.completed)} /><RankValue label="Conversão" value={`${row.conversionRate.toFixed(1)}%`} /><RankValue label="Recuperado" value={formatCurrencyBRL(row.revenue)} /><RankValue label="Atrasados" value={String(row.overdue)} /></div>)}</div> : <EmptyPanel title="Cadastre seus vendedores." subtitle="O ranking começará a ser formado a partir dos dados reais." />}</div>;
 }
 
 function RankValue({ label, value }: { label: string; value: string }) {
