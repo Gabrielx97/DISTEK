@@ -39,17 +39,28 @@ type DbFollowUp = {
   created_at: string;
 };
 
+function compactItemsForStorage(items: FollowUpItem[]) {
+  return items.map(({ quoteImage: _quoteImage, ...item }) => item as FollowUpItem);
+}
+
 function readLocalItems(): FollowUpItem[] {
   try {
     const raw = window.localStorage.getItem(FOLLOWUP_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as FollowUpItem[]) : [];
+    return raw ? compactItemsForStorage(JSON.parse(raw) as FollowUpItem[]) : [];
   } catch {
     return [];
   }
 }
 
 function writeLocalItems(items: FollowUpItem[], notify = false) {
-  window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, JSON.stringify(items));
+  const serialized = JSON.stringify(compactItemsForStorage(items));
+  try {
+    window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+  } catch (error) {
+    console.warn("Cache local cheio; recriando somente com dados leves.", error);
+    window.localStorage.removeItem(FOLLOWUP_STORAGE_KEY);
+    window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+  }
   if (notify) window.dispatchEvent(new Event(SYNC_EVENT));
 }
 
@@ -79,7 +90,6 @@ function fromDb(row: DbFollowUp): FollowUpItem {
     ...(row.scheduled_date ? { scheduledDate: row.scheduled_date } : {}),
     scheduledTime: (row.scheduled_time || "09:00").slice(0, 5),
     ...(row.notes ? { notes: row.notes } : {}),
-    ...(row.quote_image ? { quoteImage: row.quote_image } : {}),
     status: row.status as FollowUpItem["status"],
     ...(row.seller_name ? { sellerName: row.seller_name } : {}),
     attempts: row.attempts || 0,
@@ -133,8 +143,6 @@ function toDb(item: FollowUpItem, userId: string, role: Role, profiles: ProfileR
   const sellerName = role === "seller"
     ? profiles.find((profile) => profile.id === userId)?.display_name ?? item.sellerName ?? null
     : item.sellerName ?? matchingSeller?.display_name ?? null;
-  const image = item.quoteImage && item.quoteImage.length < 500_000 ? item.quoteImage : null;
-
   return {
     id: item.id,
     client_name: item.clientName,
@@ -147,7 +155,7 @@ function toDb(item: FollowUpItem, userId: string, role: Role, profiles: ProfileR
     scheduled_date: item.scheduledDate ?? null,
     scheduled_time: item.scheduledTime || "09:00",
     notes: item.notes ?? null,
-    quote_image: image,
+    quote_image: null,
     status: item.status,
     seller_user_id: sellerUserId,
     seller_name: sellerName,
