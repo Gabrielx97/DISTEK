@@ -11,7 +11,7 @@ const LEGACY_AUTH_KEY = "casa-do-aco-local-auth-v1";
 
 type Role = "leader" | "seller";
 type AccessStatus = "pending" | "approved" | "rejected";
-type AuthMode = "login" | "register";
+type AuthMode = "login" | "register" | "forgot";
 
 type Profile = {
   id: string;
@@ -47,6 +47,7 @@ export function SupabaseAuthApp() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [accessOpen, setAccessOpen] = useState(false);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const legacyLeader = useMemo(hasLegacyLeader, []);
 
   const refreshProfile = async (activeSession = session) => {
@@ -68,7 +69,8 @@ export function SupabaseAuthApp() {
       }
       setLoading(false);
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (event === "PASSWORD_RECOVERY") setPasswordRecovery(true);
       setSession(nextSession);
       if (!nextSession) {
         setProfile(null);
@@ -88,9 +90,11 @@ export function SupabaseAuthApp() {
     setSession(null);
     setProfile(null);
     setAccessOpen(false);
+    setPasswordRecovery(false);
   };
 
   if (loading) return <LoadingScreen text="Conectando ao banco do FollowUp PRO…" />;
+  if (passwordRecovery && session) return <PasswordRecovery onDone={() => void logout()} />;
   if (!session) return <SupabaseLogin legacyLeader={legacyLeader} />;
   if (!profile) return <LoadingScreen text="Carregando seu perfil…" />;
 
@@ -151,13 +155,66 @@ function SupabaseLogin({ legacyLeader }: { legacyLeader: boolean }) {
     else toast.success("Cadastro criado", { description: legacyLeader ? "Entre na etapa de ativação do líder." : "Agora aguarde a aprovação do líder." });
   };
 
-  return <AuthLayout icon={<LockKeyhole className="h-7 w-7" />} title={mode === "login" ? "Entrar no FollowUp PRO" : "Criar acesso"} subtitle={mode === "login" ? "Acesse sua conta para continuar." : "O vendedor fica aguardando aprovação do líder."}>
-    <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
+  const forgotPassword = async (event: FormEvent) => {
+    event.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return toast.error("Informe seu e-mail.");
+    setBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: window.location.origin,
+    });
+    setBusy(false);
+    if (error) return toast.error("Não foi possível enviar a recuperação", { description: error.message });
+    toast.success("Link enviado", { description: "Confira seu e-mail e abra o link para criar uma nova senha." });
+  };
+
+  const title = mode === "forgot" ? "Recuperar senha" : mode === "login" ? "Entrar no FollowUp PRO" : "Criar acesso";
+  const subtitle = mode === "forgot" ? "Informe seu e-mail para receber o link de recuperação." : mode === "login" ? "Acesse sua conta para continuar." : "O vendedor fica aguardando aprovação do líder.";
+
+  return <AuthLayout icon={<LockKeyhole className="h-7 w-7" />} title={title} subtitle={subtitle}>
+    {mode !== "forgot" && <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
       <button type="button" onClick={() => setMode("login")} className={`rounded-lg px-3 py-2 text-xs font-bold ${mode === "login" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Entrar</button>
       <button type="button" onClick={() => setMode("register")} className={`rounded-lg px-3 py-2 text-xs font-bold ${mode === "register" ? "bg-blue-600 text-white" : "text-slate-500"}`}>Cadastrar</button>
-    </div>
-    {mode === "login" ? <form onSubmit={login} className="space-y-4"><AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" /><AuthInput label="Senha" type="password" value={password} onChange={setPassword} placeholder="Sua senha" /><button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><LogIn className="h-4 w-4" />{busy ? "Entrando…" : "Entrar"}</button></form> : <form onSubmit={register} className="space-y-4"><AuthInput label="Nome" value={name} onChange={setName} placeholder="Seu nome" /><AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" /><AuthInput label="Crie uma senha" type="password" value={password} onChange={setPassword} placeholder="Mínimo 6 caracteres" /><button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><UserPlus className="h-4 w-4" />{busy ? "Criando…" : "Cadastrar"}</button></form>}
-    {legacyLeader && <div className="mt-5 rounded-xl border border-blue-500/20 bg-blue-500/[.05] p-3 text-[11px] text-blue-200">Este navegador já possui o antigo acesso de líder. Cadastre ou entre com sua conta; na próxima tela você poderá ativar o perfil de líder.</div>}
+    </div>}
+    {mode === "login" && <form onSubmit={login} className="space-y-4">
+      <AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" />
+      <AuthInput label="Senha" type="password" value={password} onChange={setPassword} placeholder="Sua senha" />
+      <div className="flex justify-end"><button type="button" onClick={() => setMode("forgot")} className="text-xs font-bold text-blue-400 hover:text-blue-300">Esqueci minha senha</button></div>
+      <button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><LogIn className="h-4 w-4" />{busy ? "Entrando…" : "Entrar"}</button>
+    </form>}
+    {mode === "register" && <form onSubmit={register} className="space-y-4"><AuthInput label="Nome" value={name} onChange={setName} placeholder="Seu nome" /><AuthInput label="E-mail" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" /><AuthInput label="Crie uma senha" type="password" value={password} onChange={setPassword} placeholder="Mínimo 6 caracteres" /><button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><UserPlus className="h-4 w-4" />{busy ? "Criando…" : "Cadastrar"}</button></form>}
+    {mode === "forgot" && <form onSubmit={forgotPassword} className="space-y-4">
+      <AuthInput label="E-mail da conta" type="email" value={email} onChange={setEmail} placeholder="seu@email.com" />
+      <button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><KeyRound className="h-4 w-4" />{busy ? "Enviando…" : "Enviar link de recuperação"}</button>
+      <button type="button" onClick={() => setMode("login")} className="h-10 w-full rounded-xl border border-slate-800 text-xs font-bold text-slate-400">Voltar para entrar</button>
+    </form>}
+    {legacyLeader && mode !== "forgot" && <div className="mt-5 rounded-xl border border-blue-500/20 bg-blue-500/[.05] p-3 text-[11px] text-blue-200">Este navegador já possui o antigo acesso de líder. Cadastre ou entre com sua conta; na próxima tela você poderá ativar o perfil de líder.</div>}
+  </AuthLayout>;
+}
+
+function PasswordRecovery({ onDone }: { onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const savePassword = async (event: FormEvent) => {
+    event.preventDefault();
+    if (password.length < 6) return toast.error("A senha precisa ter pelo menos 6 caracteres.");
+    if (password !== confirmPassword) return toast.error("As duas senhas precisam ser iguais.");
+    setBusy(true);
+    const { error } = await supabase.auth.updateUser({ password });
+    setBusy(false);
+    if (error) return toast.error("Não foi possível alterar a senha", { description: error.message });
+    toast.success("Senha alterada", { description: "Agora entre novamente usando sua nova senha." });
+    onDone();
+  };
+
+  return <AuthLayout icon={<KeyRound className="h-7 w-7" />} title="Criar nova senha" subtitle="Digite e confirme a nova senha da sua conta.">
+    <form onSubmit={savePassword} className="space-y-4">
+      <AuthInput label="Nova senha" type="password" value={password} onChange={setPassword} placeholder="Mínimo 6 caracteres" />
+      <AuthInput label="Confirmar nova senha" type="password" value={confirmPassword} onChange={setConfirmPassword} placeholder="Repita a nova senha" />
+      <button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><ShieldCheck className="h-4 w-4" />{busy ? "Salvando…" : "Salvar nova senha"}</button>
+    </form>
   </AuthLayout>;
 }
 
