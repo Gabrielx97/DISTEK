@@ -39,6 +39,7 @@ import {
 
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v7";
 const SELLER_STORAGE_KEY = "casa-do-aco-sellers-v1";
+const FOLLOWUP_REMOTE_SYNC_EVENT = "followup:remote-sync";
 const LEGACY_KEYS = [
   "casa-do-aco-followup-v4",
   "casa-do-aco-followup-v5",
@@ -74,11 +75,16 @@ const VALID_DDDS = new Set([
   "91", "92", "93", "94", "95", "96", "97", "98", "99",
 ]);
 
+function compactItemsForStorage(items: FollowUpItem[]) {
+  return items.map(({ quoteImage: _quoteImage, ...item }) => item as FollowUpItem);
+}
+
 function loadItems(): FollowUpItem[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(FOLLOWUP_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as FollowUpItem[]) : [];
+    if (!raw) return [];
+    return compactItemsForStorage(JSON.parse(raw) as FollowUpItem[]);
   } catch {
     return [];
   }
@@ -183,8 +189,26 @@ export function FollowUpSystemApp() {
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, JSON.stringify(items));
+    const compactItems = compactItemsForStorage(items);
+    const serialized = JSON.stringify(compactItems);
+    try {
+      window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+    } catch (error) {
+      console.warn("Limpando cache pesado de follow-ups.", error);
+      try {
+        window.localStorage.removeItem(FOLLOWUP_STORAGE_KEY);
+        window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+      } catch (retryError) {
+        console.error("Não foi possível atualizar o cache local de follow-ups.", retryError);
+      }
+    }
   }, [items]);
+
+  useEffect(() => {
+    const applyRemoteState = () => setItems(loadItems());
+    window.addEventListener(FOLLOWUP_REMOTE_SYNC_EVENT, applyRemoteState);
+    return () => window.removeEventListener(FOLLOWUP_REMOTE_SYNC_EVENT, applyRemoteState);
+  }, []);
 
   useEffect(() => {
     window.localStorage.setItem(SELLER_STORAGE_KEY, JSON.stringify(sellers));
@@ -346,7 +370,6 @@ function FollowUpForm({ sellers, fixedSeller, onSave }: { sellers: SellerRecord[
       attempts: 0,
       createdAt: new Date().toISOString(),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
-      ...(image ? { quoteImage: image } : {}),
     };
     onSave(item);
     toast.success("Follow-up criado", { description: `${client.trim()} entrou na agenda de ${seller.name}.` });
