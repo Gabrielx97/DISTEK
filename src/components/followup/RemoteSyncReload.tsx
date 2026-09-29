@@ -1,11 +1,5 @@
-import { useEffect } from "react";
-import { FOLLOWUP_REMOTE_SYNC_EVENT } from "@/components/followup/SupabaseFollowUpSync";
-
 export function RemoteSyncReload() {
-  useEffect(() => {
-    const reload = () => window.location.reload();
-    window.addEventListener(FOLLOWUP_REMOTE_SYNC_EVENT, reload);
-    return () => window.removeEventListener(FOLLOWUP_REMOTE_SYNC_EVENT, reload);
-  }, []);
+  // Mantido por compatibilidade com a rota. A atualização remota agora acontece
+  // dentro do estado do FollowUpSystemApp, sem recarregar a página inteira.
   return null;
 }
