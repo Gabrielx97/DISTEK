@@ -5,6 +5,10 @@ import type { FollowUpItem } from "@/lib/follow-up-types";
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v7";
 const SELLER_STORAGE_KEY = "casa-do-aco-sellers-v1";
 const SYNC_EVENT = "followup:remote-sync";
+const LOCAL_SYNC_EVENT = "followup:local-changed";
+const REMOTE_SYNC_INTERVAL_MS = 15_000;
+const LOCAL_FALLBACK_INTERVAL_MS = 30_000;
+const METADATA_REFRESH_INTERVAL_MS = 60_000;
 
 type Role = "leader" | "seller";
 
@@ -28,7 +32,6 @@ type DbFollowUp = {
   scheduled_date: string | null;
   scheduled_time: string | null;
   notes: string | null;
-  quote_image: string | null;
   status: string;
   seller_user_id: string | null;
   seller_name: string | null;
@@ -98,15 +101,6 @@ function fromDb(row: DbFollowUp): FollowUpItem {
     ...(row.completed_at ? { completedAt: row.completed_at } : {}),
     createdAt: row.created_at,
   };
-}
-
-function mergeLocalOnlyFields(remoteItems: FollowUpItem[], localItems: FollowUpItem[]) {
-  const localById = new Map(localItems.map((item) => [item.id, item]));
-  return remoteItems.map((remote) => {
-    const local = localById.get(remote.id);
-    if (!local?.quoteImage || remote.quoteImage) return remote;
-    return { ...remote, quoteImage: local.quoteImage };
-  });
 }
 
 function sellerNameForUser(profiles: ProfileRow[], userId: string) {
@@ -180,10 +174,13 @@ async function loadDeletedIds() {
   return new Set((data || []).map((row) => String(row.followup_id)));
 }
 
-async function loadRemoteItems(localItems: FollowUpItem[]) {
-  const { data, error } = await supabase.from("followups").select("*").order("created_at", { ascending: false });
+async function loadRemoteItems() {
+  const { data, error } = await supabase
+    .from("followups")
+    .select("id,client_name,phone,budget_amount,budget_date,reason,return_period,priority,scheduled_date,scheduled_time,notes,status,seller_user_id,seller_name,attempts,converted_amount,last_contact_at,completed_at,created_at")
+    .order("created_at", { ascending: false });
   if (error) throw error;
-  return mergeLocalOnlyFields(((data || []) as DbFollowUp[]).map(fromDb), localItems);
+  return ((data || []) as DbFollowUp[]).map(fromDb);
 }
 
 function writeApprovedSellers(profiles: ProfileRow[]) {
@@ -198,45 +195,30 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
   const [errorText, setErrorText] = useState("");
   const lastLocalRef = useRef("");
   const syncingRef = useRef(false);
+  const profilesRef = useRef<ProfileRow[]>([]);
+  const deletedIdsRef = useRef(new Set<string>());
+  const metadataLoadedAtRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
 
-    const applyRemote = async () => {
-      if (syncingRef.current) return;
-
-      const localBeforePull = JSON.stringify(readLocalItems());
-      if (lastLocalRef.current && localBeforePull !== lastLocalRef.current) return;
-
-      syncingRef.current = true;
-      try {
-        const profiles = await loadProfiles();
-        const deletedIds = await loadDeletedIds();
-        if (role === "leader") writeApprovedSellers(profiles);
-
-        const localItems = filterVisibleLocalItems(readLocalItems(), role, userId, profiles, deletedIds);
-        const remoteItems = await loadRemoteItems(localItems);
-        const remoteJson = JSON.stringify(remoteItems);
-        const localJson = JSON.stringify(localItems);
-
-        if (localJson !== remoteJson) {
-          writeLocalItems(remoteItems, true);
-          lastLocalRef.current = remoteJson;
-        } else {
-          lastLocalRef.current = remoteJson;
-        }
-      } finally {
-        syncingRef.current = false;
-      }
+    const refreshMetadata = async (force = false) => {
+      const now = Date.now();
+      if (!force && profilesRef.current.length && now - metadataLoadedAtRef.current < METADATA_REFRESH_INTERVAL_MS) return;
+      const [profiles, deletedIds] = await Promise.all([loadProfiles(), loadDeletedIds()]);
+      profilesRef.current = profiles;
+      deletedIdsRef.current = deletedIds;
+      metadataLoadedAtRef.current = now;
+      if (role === "leader") writeApprovedSellers(profiles);
     };
 
     const pushLocal = async () => {
-      if (syncingRef.current) return;
+      if (syncingRef.current || cancelled) return;
       syncingRef.current = true;
       try {
-        const profiles = await loadProfiles();
-        const deletedIds = await loadDeletedIds();
-        if (role === "leader") writeApprovedSellers(profiles);
+        await refreshMetadata();
+        const profiles = profilesRef.current;
+        const deletedIds = deletedIdsRef.current;
 
         const rawLocalItems = readLocalItems();
         const localItems = filterVisibleLocalItems(rawLocalItems, role, userId, profiles, deletedIds);
@@ -251,8 +233,37 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
           if (error) throw error;
         }
 
-        // Nunca há DELETE automático aqui. Excluir é ação exclusiva e explícita do líder.
         lastLocalRef.current = localJson;
+      } finally {
+        syncingRef.current = false;
+      }
+    };
+
+    const applyRemote = async () => {
+      if (syncingRef.current || cancelled) return;
+
+      const localBeforePull = JSON.stringify(readLocalItems());
+      if (lastLocalRef.current && localBeforePull !== lastLocalRef.current) {
+        await pushLocal();
+        return;
+      }
+
+      syncingRef.current = true;
+      try {
+        await refreshMetadata();
+        const profiles = profilesRef.current;
+        const deletedIds = deletedIdsRef.current;
+        const localItems = filterVisibleLocalItems(readLocalItems(), role, userId, profiles, deletedIds);
+        const remoteItems = await loadRemoteItems();
+        const remoteJson = JSON.stringify(remoteItems);
+        const localJson = JSON.stringify(localItems);
+
+        if (localJson !== remoteJson) {
+          writeLocalItems(remoteItems, true);
+          lastLocalRef.current = remoteJson;
+        } else {
+          lastLocalRef.current = remoteJson;
+        }
       } finally {
         syncingRef.current = false;
       }
@@ -260,13 +271,13 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
     const start = async () => {
       try {
-        const profiles = await loadProfiles();
-        const deletedIds = await loadDeletedIds();
-        if (role === "leader") writeApprovedSellers(profiles);
+        await refreshMetadata(true);
+        const profiles = profilesRef.current;
+        const deletedIds = deletedIdsRef.current;
 
         const rawLocalItems = readLocalItems();
         const localItems = filterVisibleLocalItems(rawLocalItems, role, userId, profiles, deletedIds);
-        const remoteItems = await loadRemoteItems(localItems);
+        const remoteItems = await loadRemoteItems();
         const mergedItems = mergeRemoteWithUnsyncedLocal(remoteItems, localItems);
         const remoteIds = new Set(remoteItems.map((item) => item.id));
         const unsynced = mergedItems.filter((item) => !remoteIds.has(item.id));
@@ -279,7 +290,10 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
 
         writeLocalItems(mergedItems);
         lastLocalRef.current = JSON.stringify(mergedItems);
-        if (!cancelled) setReady(true);
+        if (!cancelled) {
+          setErrorText("");
+          setReady(true);
+        }
       } catch (error) {
         if (!cancelled) {
           setErrorText(error instanceof Error ? error.message : "Falha ao sincronizar com o banco.");
@@ -288,13 +302,17 @@ export function SupabaseFollowUpSync({ userId, role, children }: { userId: strin
       }
     };
 
+    const onLocalChanged = () => void pushLocal().catch(console.error);
+    window.addEventListener(LOCAL_SYNC_EVENT, onLocalChanged);
+
     void start();
-    const localTimer = window.setInterval(() => void pushLocal().catch(console.error), 350);
-    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), 1800);
+    const localFallbackTimer = window.setInterval(() => void pushLocal().catch(console.error), LOCAL_FALLBACK_INTERVAL_MS);
+    const remoteTimer = window.setInterval(() => void applyRemote().catch(console.error), REMOTE_SYNC_INTERVAL_MS);
 
     return () => {
       cancelled = true;
-      window.clearInterval(localTimer);
+      window.removeEventListener(LOCAL_SYNC_EVENT, onLocalChanged);
+      window.clearInterval(localFallbackTimer);
       window.clearInterval(remoteTimer);
     };
   }, [role, userId]);
