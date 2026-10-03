@@ -3,6 +3,8 @@ import { supabase } from "@/lib/supabase";
 import type { FollowUpItem } from "@/lib/follow-up-types";
 
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v7";
+const LOCAL_SYNC_EVENT = "followup:local-changed";
+const FALLBACK_INTERVAL_MS = 10_000;
 
 type ProfileRow = {
   id: string;
@@ -48,7 +50,7 @@ function buildRow(item: FollowUpItem, userId: string, currentProfile: ProfileRow
     scheduled_date: item.scheduledDate ?? null,
     scheduled_time: item.scheduledTime || "09:00",
     notes: item.notes ?? null,
-    quote_image: item.quoteImage && item.quoteImage.length < 500_000 ? item.quoteImage : null,
+    quote_image: null,
     status: item.status,
     seller_user_id: sellerUserId,
     seller_name: sellerName,
@@ -119,10 +121,24 @@ export function ImmediateFollowUpInsertSync() {
       }
     };
 
+    const onLocalChanged = () => void flushNewItems();
+    window.addEventListener(LOCAL_SYNC_EVENT, onLocalChanged);
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        bootedRef.current = false;
+        confirmedIdsRef.current.clear();
+        return;
+      }
+      if (!bootedRef.current) void bootstrap().then(() => void flushNewItems());
+    });
+
     void bootstrap().then(() => void flushNewItems());
-    const timer = window.setInterval(() => void flushNewItems(), 120);
+    const timer = window.setInterval(() => void flushNewItems(), FALLBACK_INTERVAL_MS);
     return () => {
       cancelled = true;
+      window.removeEventListener(LOCAL_SYNC_EVENT, onLocalChanged);
+      authListener.subscription.unsubscribe();
       window.clearInterval(timer);
     };
   }, []);
