@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl = "https://dyfaodbzjaaobcpyfahy.supabase.co";
-const supabasePublishableKey = "sb_publishable_xiwt_m1miN3HdTNEnx2prQ_jTDMXatc";
+const supabaseUrl = "https://efhcbtdfeuuugidajvvc.supabase.co";
+const supabasePublishableKey = "sb_publishable_DqMsn7tdnw9HcCWcfQxnfQ_24CyDH45";
 
 export const supabase = createClient(supabaseUrl, supabasePublishableKey, {
   auth: {
