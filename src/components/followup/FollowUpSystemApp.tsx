@@ -40,6 +40,7 @@ import {
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v7";
 const SELLER_STORAGE_KEY = "casa-do-aco-sellers-v1";
 const FOLLOWUP_REMOTE_SYNC_EVENT = "followup:remote-sync";
+const FOLLOWUP_LOCAL_CHANGED_EVENT = "followup:local-changed";
 const LEGACY_KEYS = [
   "casa-do-aco-followup-v4",
   "casa-do-aco-followup-v5",
@@ -191,17 +192,21 @@ export function FollowUpSystemApp() {
   useEffect(() => {
     const compactItems = compactItemsForStorage(items);
     const serialized = JSON.stringify(compactItems);
+    let stored = false;
     try {
       window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+      stored = true;
     } catch (error) {
       console.warn("Limpando cache pesado de follow-ups.", error);
       try {
         window.localStorage.removeItem(FOLLOWUP_STORAGE_KEY);
         window.localStorage.setItem(FOLLOWUP_STORAGE_KEY, serialized);
+        stored = true;
       } catch (retryError) {
         console.error("Não foi possível atualizar o cache local de follow-ups.", retryError);
       }
     }
+    if (stored) window.dispatchEvent(new Event(FOLLOWUP_LOCAL_CHANGED_EVENT));
   }, [items]);
 
   useEffect(() => {
