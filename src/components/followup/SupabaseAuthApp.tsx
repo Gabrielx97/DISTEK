@@ -142,8 +142,8 @@ function SupabaseLogin({ legacyLeader }: { legacyLeader: boolean }) {
       const quotaBlocked = status === 402 || /restricted|egress|quota/i.test(error.message);
       toast.error("Não foi possível entrar", {
         description: quotaBlocked
-          ? "O Supabase desta organização está bloqueado por cota de egress. É necessário usar outra organização ou aguardar a renovação da cota."
-          : "Se sua conta foi migrada, clique em Esqueci minha senha para criar uma nova senha.",
+          ? "O Supabase está indisponível por cota."
+          : "Primeiro acesso após a migração? Clique em Cadastrar, use o mesmo e-mail e escolha uma nova senha.",
       });
     }
   };
@@ -160,8 +160,17 @@ function SupabaseLogin({ legacyLeader }: { legacyLeader: boolean }) {
     });
     setBusy(false);
     if (error) return toast.error("Não foi possível cadastrar", { description: error.message });
-    if (!data.session) toast.success("Cadastro criado", { description: "Cadastro recebido. Aguarde a aprovação do líder." });
-    else toast.success("Cadastro criado", { description: legacyLeader ? "Entre na etapa de ativação do líder." : "Agora aguarde a aprovação do líder." });
+    if (!data.user) return;
+    try {
+      const migratedProfile = await fetchProfile(data.user.id);
+      if (migratedProfile.status === "approved") {
+        toast.success("Acesso restaurado", { description: "Sua conta e seus follow-ups foram vinculados ao novo banco." });
+      } else {
+        toast.success("Cadastro criado", { description: "Cadastro recebido. Aguarde a aprovação do líder." });
+      }
+    } catch {
+      toast.success("Cadastro criado");
+    }
   };
 
   const forgotPassword = async (event: FormEvent) => {
@@ -205,7 +214,7 @@ function SupabaseLogin({ legacyLeader }: { legacyLeader: boolean }) {
       <button disabled={busy} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-sm font-black text-white disabled:opacity-50"><KeyRound className="h-4 w-4" />{busy ? "Enviando…" : "Enviar link de recuperação"}</button>
       <button type="button" onClick={() => setMode("login")} className="h-10 w-full rounded-xl border border-slate-800 text-xs font-bold text-slate-400">Voltar para entrar</button>
     </form>}
-    {mode === "login" && <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/[.05] p-3 text-[11px] text-amber-200">Após a migração, a senha precisa ser redefinida. Se aparecer aviso de <strong>cota de egress</strong>, o Supabase ainda está bloqueando esta organização.</div>}
+    {mode === "login" && <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/[.05] p-3 text-[11px] text-amber-200">Primeiro acesso no banco novo: clique em <strong>Cadastrar</strong>, use o mesmo e-mail da conta antiga e escolha uma nova senha. Seu perfil e seus follow-ups serão restaurados automaticamente.</div>}
     {legacyLeader && mode !== "forgot" && <div className="mt-3 rounded-xl border border-blue-500/20 bg-blue-500/[.05] p-3 text-[11px] text-blue-200">Este navegador possui o antigo acesso local de líder; sua permissão atual vem do novo banco.</div>}
   </AuthLayout>;
 }
