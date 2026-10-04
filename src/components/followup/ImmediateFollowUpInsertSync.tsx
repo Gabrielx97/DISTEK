@@ -4,7 +4,7 @@ import type { FollowUpItem } from "@/lib/follow-up-types";
 
 const FOLLOWUP_STORAGE_KEY = "casa-do-aco-followup-v7";
 const LOCAL_SYNC_EVENT = "followup:local-changed";
-const FALLBACK_INTERVAL_MS = 10_000;
+const FALLBACK_INTERVAL_MS = 60_000;
 
 type ProfileRow = {
   id: string;
