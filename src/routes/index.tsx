@@ -58,10 +58,20 @@ function VideoCutterPage() {
   useEffect(() => {
     return () => {
       if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
+
+  useEffect(() => {
+    return () => {
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+    };
+  }, [downloadUrl]);
+
+  useEffect(() => {
+    return () => {
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
     };
-  }, [videoUrl, downloadUrl]);
+  }, []);
 
   const loadFile = (selected: File) => {
     if (!selected.type.startsWith("video/")) {
