@@ -4,28 +4,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * Design system definition.
- *
- * The @theme inline block maps CSS custom properties to Tailwind utility
- * classes (e.g. --color-primary -> bg-primary, text-primary).
- *
- * The :root and .dark blocks define the actual color values using oklch.
- * All colors MUST use oklch format.
- *
- * To add a new semantic color:
- * 1. Add the variable to :root (light value) and .dark (dark value)
- * 2. Register it in @theme inline as --color-<name>: var(--<name>)
- */
-
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 12px);
-  --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -45,91 +28,29 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-ring-offset-background: var(--background);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 :root {
   --radius: 1rem;
-  --background: oklch(0.985 0.003 260);
-  --foreground: oklch(0.18 0.03 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.03 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.03 260);
-  --primary: oklch(0.55 0.22 255); /* Electric Sapphire Blue */
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.96 0.01 255);
-  --secondary-foreground: oklch(0.25 0.03 260);
-  --muted: oklch(0.96 0.008 260);
-  --muted-foreground: oklch(0.52 0.02 260);
-  --accent: oklch(0.94 0.03 255);
-  --accent-foreground: oklch(0.2 0.04 255);
-  --destructive: oklch(0.58 0.22 25);
+  --background: oklch(0.12 0.005 285);
+  --foreground: oklch(0.97 0 0);
+  --card: oklch(0.16 0.005 285);
+  --card-foreground: oklch(0.97 0 0);
+  --popover: oklch(0.16 0.005 285);
+  --popover-foreground: oklch(0.97 0 0);
+  --primary: oklch(0.63 0.25 292);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.22 0.01 285);
+  --secondary-foreground: oklch(0.97 0 0);
+  --muted: oklch(0.2 0.005 285);
+  --muted-foreground: oklch(0.62 0.01 285);
+  --accent: oklch(0.24 0.04 292);
+  --accent-foreground: oklch(0.97 0 0);
+  --destructive: oklch(0.63 0.22 25);
   --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.91 0.008 260);
-  --input: oklch(0.91 0.008 260);
-  --ring: oklch(0.55 0.22 255);
-  --chart-1: oklch(0.55 0.22 255);
-  --chart-2: oklch(0.62 0.18 190);
-  --chart-3: oklch(0.65 0.22 150);
-  --chart-4: oklch(0.75 0.19 85);
-  --chart-5: oklch(0.65 0.24 25);
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.18 0.03 260);
-  --sidebar-primary: oklch(0.55 0.22 255);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.96 0.01 255);
-  --sidebar-accent-foreground: oklch(0.25 0.03 260);
-  --sidebar-border: oklch(0.91 0.008 260);
-  --sidebar-ring: oklch(0.55 0.22 255);
-}
-
-.dark {
-  --background: oklch(0.12 0.015 260);
-  --foreground: oklch(0.96 0.01 255);
-  --card: oklch(0.16 0.02 260);
-  --card-foreground: oklch(0.96 0.01 255);
-  --popover: oklch(0.16 0.02 260);
-  --popover-foreground: oklch(0.96 0.01 255);
-  --primary: oklch(0.62 0.22 255);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.22 0.02 260);
-  --secondary-foreground: oklch(0.96 0.01 255);
-  --muted: oklch(0.20 0.015 260);
-  --muted-foreground: oklch(0.65 0.02 260);
-  --accent: oklch(0.22 0.04 255);
-  --accent-foreground: oklch(0.96 0.01 255);
-  --destructive: oklch(0.65 0.22 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.25 0.015 260);
-  --input: oklch(0.25 0.015 260);
-  --ring: oklch(0.62 0.22 255);
-  --chart-1: oklch(0.62 0.22 255);
-  --chart-2: oklch(0.62 0.18 190);
-  --chart-3: oklch(0.65 0.22 150);
-  --chart-4: oklch(0.75 0.19 85);
-  --chart-5: oklch(0.65 0.24 25);
-  --sidebar: oklch(0.14 0.015 260);
-  --sidebar-foreground: oklch(0.96 0.01 255);
-  --sidebar-primary: oklch(0.62 0.22 255);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.22 0.02 260);
-  --sidebar-accent-foreground: oklch(0.96 0.01 255);
-  --sidebar-border: oklch(0.25 0.015 260);
-  --sidebar-ring: oklch(0.62 0.22 255);
+  --border: oklch(0.27 0.006 285);
+  --input: oklch(0.27 0.006 285);
+  --ring: oklch(0.63 0.25 292);
 }
 
 @layer base {
@@ -137,211 +58,26 @@
     border-color: var(--color-border);
   }
 
+  html {
+    background: #09090b;
+  }
+
   body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: var(--color-background);
-    color: var(--color-foreground);
+    margin: 0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background:
+      radial-gradient(circle at 50% -20%, rgba(124, 58, 237, 0.13), transparent 35%),
+      #09090b;
+    color: #f4f4f5;
+  }
+
+  button,
+  input,
+  label {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: rgba(139, 92, 246, 0.35);
   }
 }
-
-/* Futuristic Cyber Animations & Utilities */
-@keyframes pulse-glow {
-  0%, 100% {
-    opacity: 0.4;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.8;
-    transform: scale(1.05);
-  }
-}
-
-@keyframes cyber-radar {
-  0% {
-    transform: rotate(0deg);
-  }
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes scanline {
-  0% {
-    transform: translateY(-100%);
-  }
-  100% {
-    transform: translateY(1000%);
-  }
-}
-
-@keyframes plasma-float-1 {
-  0% {
-    transform: translate(0px, 0px) scale(1);
-    opacity: 0.35;
-  }
-  33% {
-    transform: translate(60px, -40px) scale(1.15);
-    opacity: 0.55;
-  }
-  66% {
-    transform: translate(-40px, 50px) scale(0.95);
-    opacity: 0.4;
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1);
-    opacity: 0.35;
-  }
-}
-
-@keyframes plasma-float-2 {
-  0% {
-    transform: translate(0px, 0px) scale(1);
-    opacity: 0.3;
-  }
-  33% {
-    transform: translate(-70px, 50px) scale(1.2);
-    opacity: 0.5;
-  }
-  66% {
-    transform: translate(50px, -30px) scale(0.9);
-    opacity: 0.35;
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1);
-    opacity: 0.3;
-  }
-}
-
-@keyframes plasma-float-3 {
-  0% {
-    transform: translate(0px, 0px) scale(1) rotate(0deg);
-    opacity: 0.25;
-  }
-  50% {
-    transform: translate(50px, 60px) scale(1.25) rotate(180deg);
-    opacity: 0.45;
-  }
-  100% {
-    transform: translate(0px, 0px) scale(1) rotate(360deg);
-    opacity: 0.25;
-  }
-}
-
-@keyframes grid-scroll {
-  0% {
-    background-position: 0 0;
-  }
-  100% {
-    background-position: 48px 48px;
-  }
-}
-
-@keyframes laser-sweep {
-  0% {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  50% {
-    opacity: 0.6;
-  }
-  100% {
-    transform: translateY(200%);
-    opacity: 0;
-  }
-}
-
-.animate-pulse-glow {
-  animation: pulse-glow 6s ease-in-out infinite;
-}
-
-.animate-radar {
-  animation: cyber-radar 10s linear infinite;
-}
-
-.animate-plasma-1 {
-  animation: plasma-float-1 14s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.animate-plasma-2 {
-  animation: plasma-float-2 18s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.animate-plasma-3 {
-  animation: plasma-float-3 22s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.animate-grid-scroll {
-  animation: grid-scroll 20s linear infinite;
-}
-
-.animate-laser-sweep {
-  animation: laser-sweep 8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.cyber-grid {
-  background-image: linear-gradient(
-      to right,
-      oklch(1 0 0 / 3%) 1px,
-      transparent 1px
-    ),
-    linear-gradient(to bottom, oklch(1 0 0 / 3%) 1px, transparent 1px);
-  background-size: 32px 32px;
-}
-
-.cyber-grid-animated {
-  background-image: linear-gradient(
-      to right,
-      oklch(0.72 0.22 162 / 4%) 1px,
-      transparent 1px
-    ),
-    linear-gradient(
-      to bottom,
-      oklch(0.72 0.18 200 / 4%) 1px,
-      transparent 1px
-    );
-  background-size: 48px 48px;
-}
-
-.cyber-dots {
-  background-image: radial-gradient(
-    oklch(1 0 0 / 7%) 1px,
-    transparent 1px
-  );
-  background-size: 24px 24px;
-}
-
-.neon-glow-emerald {
-  box-shadow: 0 0 25px -5px oklch(0.72 0.22 162 / 30%),
-              0 0 10px -2px oklch(0.72 0.22 162 / 20%);
-}
-
-.neon-glow-cyan {
-  box-shadow: 0 0 25px -5px oklch(0.72 0.18 200 / 30%),
-              0 0 10px -2px oklch(0.72 0.18 200 / 20%);
-}
-
-.neon-glow-purple {
-  box-shadow: 0 0 25px -5px oklch(0.68 0.22 290 / 30%),
-              0 0 10px -2px oklch(0.68 0.22 290 / 20%);
-}
-
-.hologram-card {
-  background: linear-gradient(
-    135deg,
-    oklch(0.16 0.025 255 / 80%) 0%,
-    oklch(0.12 0.02 255 / 90%) 100%
-  );
-  backdrop-filter: blur(16px);
-  border: 1px solid oklch(1 0 0 / 12%);
-  box-shadow: 0 8px 32px 0 oklch(0 0 0 / 40%);
-}
-
-.hologram-card:hover {
-  border-color: oklch(0.72 0.22 162 / 50%);
-  box-shadow: 0 12px 40px 0 oklch(0.72 0.22 162 / 15%),
-              0 0 0 1px oklch(0.72 0.22 162 / 30%);
-}
-
