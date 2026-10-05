@@ -1,24 +1,19 @@
-# Sheet Test Drive
+# CorteAI
 
-TEST E PLANILHA
+Aplicativo de corte e reenquadramento de vídeos criado no Lovable e sincronizado com este repositório.
 
-This project was built with [Lovable](https://lovable.dev).
+## MVP atual
 
-## Build with Lovable
+- Upload de vídeo local
+- Seleção de início e fim do trecho
+- Prévia do corte
+- Reenquadramento para 9:16, 1:1 e 16:9
+- Exportação do trecho com áudio direto no navegador
+- Base pronta para transcrição, seleção automática de melhores momentos, score de viralidade e legendas
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/d618994a-8c21-4d17-9acd-448abc06a9d1).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## Desenvolvimento
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
+npm install
 npm run dev
 ```
