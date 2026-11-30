@@ -20,7 +20,7 @@ function NotFoundComponent() {
         <h1 className="text-7xl font-black">404</h1>
         <p className="mt-3 text-sm text-zinc-500">Essa página não existe.</p>
         <Link to="/" className="mt-6 inline-flex rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-bold text-white">
-          Voltar ao CorteAI
+          Voltar ao DISTEK
         </Link>
       </div>
     </div>
@@ -38,7 +38,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#09090b] px-4 text-zinc-100">
       <div className="max-w-md text-center">
-        <h1 className="text-xl font-bold">Não foi possível abrir o editor.</h1>
+        <h1 className="text-xl font-bold">Não foi possível abrir o DISTEK.</h1>
         <p className="mt-2 text-sm text-zinc-500">Tente recarregar o aplicativo.</p>
         <button
           onClick={() => {
@@ -59,10 +59,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "CorteAI — Cortes rápidos para vídeos" },
+      { title: "DISTEK — Sua galera conectada" },
       {
         name: "description",
-        content: "Recorte, reenquadre e exporte vídeos direto do navegador.",
+        content: "Chamadas de voz e compartilhamento de tela.",
       },
     ],
     links: [
