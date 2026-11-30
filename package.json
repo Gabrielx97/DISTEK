@@ -1,5 +1,5 @@
 {
-  "name": "tanstack_start_ts",
+  "name": "distek",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -70,7 +70,8 @@
     "vaul": "^1.1.2",
     "vite-tsconfig-paths": "^6.0.2",
     "xlsx": "^0.18.5",
-    "zod": "^3.24.2"
+    "zod": "^3.24.2",
+    "livekit-client": "2.25.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
