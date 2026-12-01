@@ -1,19 +1,5 @@
-# CorteAI
+# DISTEK Android (MVP)
 
-Aplicativo de corte e reenquadramento de vídeos criado no Lovable e sincronizado com este repositório.
+Esta branch é independente do Lovable/web. Usa o mesmo endpoint Supabase e as mesmas salas. Não contém credenciais privadas. Requer build nativo; Expo Go não suporta LiveKit.
 
-## MVP atual
-
-- Upload de vídeo local
-- Seleção de início e fim do trecho
-- Prévia do corte
-- Reenquadramento para 9:16, 1:1 e 16:9
-- Exportação do trecho com áudio direto no navegador
-- Base pronta para transcrição, seleção automática de melhores momentos, score de viralidade e legendas
-
-## Desenvolvimento
-
-```sh
-npm install
-npm run dev
-```
+Instale Node, Java/Android SDK. Execute `npm install`, `npx expo prebuild --platform android`, depois `cd android` e `./gradlew assembleRelease` (Windows: `gradlew.bat assembleRelease`). O APK fica em `app/build/outputs/apk/release/`. O build de teste deve ser assinado; o template Expo normalmente usa a chave debug para release local. Valide em aparelho real. Não foi compilado nem testado ainda. A transmissão é de vídeo da tela e microfone; captura do áudio interno de jogos não foi implementada. A resolução e FPS reais dependem do aparelho/rede. iOS precisa de Broadcast Extension e build próprio.
