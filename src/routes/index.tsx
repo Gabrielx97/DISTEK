@@ -60,8 +60,8 @@ function Distek(){
  {device==="android"?<>
  <h2 className="text-xl font-bold">DISTEK para Android</h2>
  <p className="text-sm text-slate-300">Instale uma vez para conversar e transmitir a tela do celular nas mesmas salas do PC.</p>
- <a href="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.0.0/DISTEK-1.0.0.apk" className="block w-full rounded-xl bg-violet-600 p-4 font-bold text-white">Baixar DISTEK para Android</a>
- <p className="text-xs text-slate-400">Abra o APK baixado e autorize a instalação se o Android solicitar. Depois, abra o DISTEK no menu de aplicativos e use seu código privado. Versão beta 1.0.0.</p>
+ <a href="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.0.1/DISTEK-1.0.1.apk" className="block w-full rounded-xl bg-violet-600 p-4 font-bold text-white">Baixar DISTEK para Android</a>
+ <p className="text-xs text-slate-400">Abra o APK baixado e autorize a instalação se o Android solicitar. Depois, abra o DISTEK no menu de aplicativos e use seu código privado. Versão beta 1.0.1.</p>
  </>:<>
  <h2 className="text-xl font-bold">DISTEK para iPhone e iPad</h2>
  <p className="text-sm text-slate-300">Você pode entrar na call pelo navegador. O aplicativo iOS para transmissão de jogos ainda não está disponível.</p>
