@@ -24,6 +24,13 @@ function Distek(){
  const [room,setRoom]=useState<Room|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [rev,refresh]=useState(0),[messages,setMessages]=useState<{name:string;text:string}[]>([]),[draft,setDraft]=useState("");
  const [volumes,setVolumes]=useState<Record<string,number>>({}),[deaf,setDeaf]=useState(false);
+ const [device,setDevice]=useState<"desktop"|"android"|"ios">("desktop");
+ const [webMode,setWebMode]=useState(false);
+ useEffect(()=>{
+  const ua=navigator.userAgent;
+  if(/Android/i.test(ua))setDevice("android");
+  else if(/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))setDevice("ios");
+ },[]);
  const current=useRef<Room|null>(null);
  useEffect(()=>()=>{void current.current?.disconnect();},[]);
  useEffect(()=>{const c=channels.find(c=>c===window.location.hash.slice(1));if(c)setChannel(c);},[]);
@@ -45,6 +52,23 @@ function Distek(){
  const send=async()=>{const text=draft.trim();if(!room||!text)return;await action(async()=>{await room.localParticipant.publishData(new TextEncoder().encode(text),{reliable:true});setMessages(m=>[...m,{name,text}]);setDraft("");});};
  const mic=room?.localParticipant.isMicrophoneEnabled,sharing=room?.localParticipant.isScreenShareEnabled;
  const screens=people.flatMap(p=>Array.from(p.trackPublications.values()).filter(t=>t.source===Track.Source.ScreenShare&&t.track).map(t=>({p,t})));
+ if(device!=="desktop"&&!webMode&&!room)return <div className="flex min-h-screen items-center justify-center bg-[#0e1017] p-5 text-slate-100">
+ <div className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-[#191c29] p-6 text-center">
+ <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-violet-600"><Headphones size={32}/></div>
+ <h1 className="text-3xl font-black tracking-widest">DISTEK</h1>
+ <p className="text-sm text-slate-400">Sua galera. Sua conexão.</p>
+ {device==="android"?<>
+ <h2 className="text-xl font-bold">DISTEK para Android</h2>
+ <p className="text-sm text-slate-300">Instale uma vez para conversar e transmitir a tela do celular nas mesmas salas do PC.</p>
+ <a href="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.0.0/DISTEK-1.0.0.apk" className="block w-full rounded-xl bg-violet-600 p-4 font-bold text-white">Baixar DISTEK para Android</a>
+ <p className="text-xs text-slate-400">Abra o APK baixado e autorize a instalação se o Android solicitar. Depois, abra o DISTEK no menu de aplicativos e use seu código privado. Versão beta 1.0.0.</p>
+ </>:<>
+ <h2 className="text-xl font-bold">DISTEK para iPhone e iPad</h2>
+ <p className="text-sm text-slate-300">Você pode entrar na call pelo navegador. O aplicativo iOS para transmissão de jogos ainda não está disponível.</p>
+ </>}
+ <button type="button" onClick={()=>setWebMode(true)} className={"w-full rounded-xl border border-violet-400/40 p-3 font-semibold "+(device==="ios"?"bg-violet-600 text-white":"text-violet-300")}>{device==="android"?"Continuar pelo navegador (voz e assistir)":"Entrar na call pelo navegador"}</button>
+ <p className="text-xs text-slate-500">Use seu apelido e o mesmo código privado do grupo.</p>
+ </div></div>;
  return <div data-revision={rev} className="min-h-screen bg-[#0e1017] text-slate-100">
  <header className="flex items-center justify-between border-b border-white/10 p-4"><div className="flex items-center gap-3"><div className="rounded-xl bg-violet-600 p-3"><Headphones/></div><div><h1 className="text-2xl font-black tracking-widest">DISTEK</h1><p className="text-xs text-slate-400">Sua galera. Sua conexão.</p></div></div><span className="text-xs text-slate-400">{room?"● Conectado":"○ Desconectado"}</span></header>
  <div className="grid min-h-[85vh] md:grid-cols-[220px_minmax(0,1fr)_240px]">
@@ -54,7 +78,7 @@ function Distek(){
  {!room?<form onSubmit={e=>{e.preventDefault();void connect(channel);}} className="mx-auto my-12 w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-[#191c29] p-6"><h2 className="text-2xl font-bold">Entre na call</h2><p className="text-sm text-slate-400">Use seu apelido e o código do grupo.</p><label className="block text-sm">Apelido<input required maxLength={40} value={name} onChange={e=>setName(e.target.value)} className="mt-2 w-full rounded-lg bg-[#0e1017] p-3"/></label><label className="block text-sm">Código privado<input required type="password" value={code} onChange={e=>setCode(e.target.value)} className="mt-2 w-full rounded-lg bg-[#0e1017] p-3"/></label><button disabled={busy} className="w-full rounded-lg bg-violet-600 p-3 font-bold disabled:opacity-50">{busy?"Conectando...":"Entrar na sala"}</button></form>:<>
  <div className={"grid gap-3 "+(screens.length===1?"grid-cols-1":"sm:grid-cols-2")}>{screens.map(({p,t})=><div key={t.trackSid} className="rounded-xl border border-violet-500/30 p-2"><p className="mb-2 text-sm">{p.name} · Ao vivo</p><Video p={t} local={p.isLocal}/></div>)}{!screens.length&&people.map(p=><div key={p.identity} className={"flex min-h-32 flex-col items-center justify-center rounded-xl border bg-[#191c29] "+(p.isSpeaking?"border-green-400":"border-white/10")}><div className="mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-violet-700 text-xl font-bold">{(p.name||"?")[0].toUpperCase()}</div>{p.name||"Amigo"} {p.isLocal?"(você)":""}</div>)}</div>
  {people.filter(p=>!p.isLocal).flatMap(p=>Array.from(p.trackPublications.values()).filter(t=>t.kind===Track.Kind.Audio&&t.track).map(t=><Audio key={t.trackSid} p={t} volume={deaf?0:volumes[p.identity]??1}/>))}
- <div className="my-4 flex flex-wrap justify-center gap-2 rounded-xl bg-[#191c29] p-3"><button aria-label="Microfone" className="rounded-lg bg-slate-700 p-3" onClick={()=>void action(()=>room.localParticipant.setMicrophoneEnabled(!mic))}>{mic?<Mic/>:<MicOff/>}</button><button aria-label="Áudio" className={"rounded-lg p-3 "+(deaf?"bg-red-700":"bg-slate-700")} onClick={()=>{setDeaf(!deaf);void action(()=>room.startAudio());}}><Headphones/></button><button className="flex gap-2 rounded-lg bg-violet-600 p-3" onClick={()=>void action(async()=>{if(!navigator.mediaDevices?.getDisplayMedia)throw new Error("Compartilhamento indisponível neste navegador. Use o PC.");await room.localParticipant.setScreenShareEnabled(!sharing,{audio:true,resolution:{width:1920,height:1080,frameRate:60}});})}><MonitorUp/>{sharing?"Parar":"Transmitir Full HD"}</button><button aria-label="Sair" className="rounded-lg bg-red-600 p-3" onClick={()=>void leave()}><PhoneOff/></button></div>
+ <div className="my-4 flex flex-wrap justify-center gap-2 rounded-xl bg-[#191c29] p-3"><button aria-label="Microfone" className="rounded-lg bg-slate-700 p-3" onClick={()=>void action(()=>room.localParticipant.setMicrophoneEnabled(!mic))}>{mic?<Mic/>:<MicOff/>}</button><button aria-label="Áudio" className={"rounded-lg p-3 "+(deaf?"bg-red-700":"bg-slate-700")} onClick={()=>{setDeaf(!deaf);void action(()=>room.startAudio());}}><Headphones/></button><button className="flex gap-2 rounded-lg bg-violet-600 p-3" onClick={()=>void action(async()=>{if(!navigator.mediaDevices?.getDisplayMedia)throw new Error("Compartilhamento indisponível neste navegador. Use o DISTEK Android ou um PC.");await room.localParticipant.setScreenShareEnabled(!sharing,{audio:true,resolution:{width:1920,height:1080,frameRate:60}});})}><MonitorUp/>{sharing?"Parar":"Transmitir Full HD"}</button><button aria-label="Sair" className="rounded-lg bg-red-600 p-3" onClick={()=>void leave()}><PhoneOff/></button></div>
  <section className="flex min-h-44 flex-1 flex-col rounded-xl border border-white/10 p-3"><h2 className="font-bold">Chat da sala</h2><div className="max-h-56 flex-1 space-y-2 overflow-auto">{messages.map((m,i)=><p key={i} className="break-words text-sm"><b className="text-violet-300">{m.name}: </b>{m.text}</p>)}{!messages.length&&<p className="text-sm text-slate-500">Nenhuma mensagem nesta sessão.</p>}</div><form className="mt-3 flex gap-2" onSubmit={e=>{e.preventDefault();void send();}}><input value={draft} maxLength={1000} onChange={e=>setDraft(e.target.value)} placeholder="Enviar mensagem..." className="min-w-0 flex-1 rounded-lg bg-[#191c29] p-3"/><button aria-label="Enviar" className="rounded-lg bg-violet-600 p-3"><Send size={18}/></button></form></section></>}
  </main><aside className="bg-[#171925] p-4"><h2 className="mb-4 flex gap-2 font-bold"><Users/> Participantes</h2>{people.map(p=><div key={p.identity} className="mb-4"><div className="flex items-center gap-2 text-sm"><span className={"h-2 w-2 rounded-full "+(p.isSpeaking?"bg-green-400":"bg-slate-500")}/>{p.name||"Amigo"}{!p.isMicrophoneEnabled&&<MicOff size={14}/>}</div>{!p.isLocal&&<input aria-label={"Volume de "+p.name} type="range" min="0" max="1" step=".05" value={volumes[p.identity]??1} onChange={e=>setVolumes(v=>({...v,[p.identity]:Number(e.target.value)}))} className="mt-2 w-full accent-violet-500"/>}</div>)}{!room&&<p className="text-sm text-slate-500">Entre em uma sala para ver os participantes.</p>}</aside></div></div>;
 }
