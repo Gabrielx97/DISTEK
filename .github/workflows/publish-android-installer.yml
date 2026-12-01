@@ -1,0 +1,42 @@
+name: Publish DISTEK Android installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-android-installer.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: distek-android-installer-v1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retrieve successful Android build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download 46563559664 --name DISTEK-Android --dir "$RUNNER_TEMP/distek"
+          mapfile -t apks < <(find "$RUNNER_TEMP/distek" -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          cp "${apks[0]}" "$RUNNER_TEMP/DISTEK-1.0.0.apk"
+          unzip -tq "$RUNNER_TEMP/DISTEK-1.0.0.apk"
+          sha256sum "$RUNNER_TEMP/DISTEK-1.0.0.apk" | sed 's| .*/|  |' > "$RUNNER_TEMP/DISTEK-1.0.0.apk.sha256"
+      - name: Publish beta installer without GitHub login
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=mobile-v1.0.0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP/DISTEK-1.0.0.apk" "$RUNNER_TEMP/DISTEK-1.0.0.apk.sha256" --clobber
+          else
+            gh release create "$tag" "$RUNNER_TEMP/DISTEK-1.0.0.apk" "$RUNNER_TEMP/DISTEK-1.0.0.apk.sha256" --target ad5f4f706ce49c4b819f0214d37c98f5915ea121 --title "DISTEK Mobile 1.0.0 (Android beta)" --notes "APK de teste para Android. Use o código privado do grupo. Compartilhamento de tela ainda requer validação em aparelho real." --prerelease
+          fi
+          gh release view "$tag" --json assets,url
