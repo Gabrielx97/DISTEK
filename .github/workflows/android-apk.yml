@@ -1,6 +1,6 @@
 name: DISTEK Android APK
 on:
-  push:
+  pull_request:
     branches: [distek-android]
   workflow_dispatch:
 permissions:
@@ -8,9 +8,13 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
+    env:
+      CI: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -18,21 +22,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check preinstalled Android SDK
+      - name: Install and validate JS dependencies
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          test -d "$ANDROID_HOME"
-          ls "$ANDROID_HOME/platforms"
-          sdkmanager --version
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+          npm install --no-audit --no-fund
+          npx expo install --fix
       - name: Generate native Android project
         run: npx expo prebuild --platform android --non-interactive
-        env:
-          CI: '1'
-      - name: Build APK
+      - name: Build signed test APK
         working-directory: android
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
