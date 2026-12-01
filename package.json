@@ -8,7 +8,7 @@
     "android": "expo run:android"
   },
   "dependencies": {
-    "@config-plugins/react-native-webrtc": "15.0.0",
+    "@config-plugins/react-native-webrtc": "15.0.2",
     "@livekit/react-native": "3.2.0",
     "@livekit/react-native-expo-plugin": "1.2.0",
     "@livekit/react-native-webrtc": "150.2.0",
