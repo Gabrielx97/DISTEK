@@ -2,8 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect,useRef,useState } from "react";
 import { Room,RoomEvent,Track,RemoteTrackPublication,VideoQuality,type TrackPublication } from "livekit-client";
 import { Headphones,Mic,MicOff,MonitorUp,PhoneOff,Send,Volume2,Users,Copy,Gamepad2 } from "lucide-react";
+import PrivateCalls from "../components/PrivateCalls";
 import { joinDistek } from "../lib/distek-token";
-export const Route=createFileRoute("/")({component:Distek});
+export const Route=createFileRoute("/")({component:DistekEntry});
 const channels=["geral","gaming","ranked","resenha"] as const;
 type Channel=typeof channels[number];
 function Video({p,local}:{p:TrackPublication;local:boolean}){
@@ -82,4 +83,10 @@ function Distek(){
  <div className="my-4 flex flex-wrap justify-center gap-2 rounded-xl bg-[#232428] p-3"><button aria-label="Microfone" className="rounded-lg bg-slate-700 p-3" onClick={()=>void action(()=>room.localParticipant.setMicrophoneEnabled(!mic))}>{mic?<Mic/>:<MicOff/>}</button><button aria-label="Áudio" className={"rounded-lg p-3 "+(deaf?"bg-red-700":"bg-slate-700")} onClick={()=>{setDeaf(!deaf);void action(()=>room.startAudio());}}><Headphones/></button><button className="flex gap-2 rounded-lg bg-violet-600 p-3" onClick={()=>void action(async()=>{if(!navigator.mediaDevices?.getDisplayMedia)throw new Error("Compartilhamento indisponível neste navegador. Use o DISTEK Android ou um PC.");await room.localParticipant.setScreenShareEnabled(!sharing,{audio:true,resolution:{width:1920,height:1080,frameRate:60}});})}><MonitorUp/>{sharing?"Parar":"Transmitir Full HD"}</button><button aria-label="Sair" className="rounded-lg bg-red-600 p-3" onClick={()=>void leave()}><PhoneOff/></button></div>
  <section className="flex min-h-44 flex-1 flex-col rounded-xl border border-white/10 p-3"><h2 className="font-bold">Chat da sala</h2><div className="max-h-56 flex-1 space-y-2 overflow-auto">{messages.map((m,i)=><p key={i} className="break-words text-sm"><b className="text-violet-300">{m.name}: </b>{m.text}</p>)}{!messages.length&&<p className="text-sm text-slate-500">Nenhuma mensagem nesta sessão.</p>}</div><form className="mt-3 flex gap-2" onSubmit={e=>{e.preventDefault();void send();}}><input value={draft} maxLength={1000} onChange={e=>setDraft(e.target.value)} placeholder="Enviar mensagem..." className="min-w-0 flex-1 rounded-lg bg-[#2b2d31] p-3"/><button aria-label="Enviar" className="rounded-lg bg-violet-600 p-3"><Send size={18}/></button></form></section></>}
  </main><aside className="bg-[#2b2d31] p-4"><h2 className="mb-4 flex gap-2 font-bold"><Users/> Participantes</h2>{people.map(p=><div key={p.identity} className="mb-4"><div className="flex items-center gap-2 text-sm"><span className={"h-2 w-2 rounded-full "+(p.isSpeaking?"bg-green-400":"bg-slate-500")}/>{p.name||"Amigo"}{!p.isMicrophoneEnabled&&<MicOff size={14}/>}</div>{!p.isLocal&&<input aria-label={"Volume de "+p.name} type="range" min="0" max="1" step=".05" value={volumes[p.identity]??1} onChange={e=>setVolumes(v=>({...v,[p.identity]:Number(e.target.value)}))} className="mt-2 w-full accent-violet-500"/>}</div>)}{!room&&<p className="text-sm text-slate-500">Entre em uma sala para ver os participantes.</p>}</aside></div></div>;
+}
+
+function DistekEntry(){
+ const [preview,setPreview]=useState(false);
+ useEffect(()=>{if(window.location.hash.startsWith("#invite=")||new URLSearchParams(window.location.search).get("preview")==="1")setPreview(true);},[]);
+ return preview?<><div className="flex items-center justify-between bg-[#1e1f22] px-4 py-2 text-sm text-white"><span>Prévia 1.1.0 — servidor privado em validação</span><a href="/" className="text-violet-300">Voltar à versão atual</a></div><PrivateCalls/></>:<><div className="flex justify-end bg-[#1e1f22] px-4 py-2"><a href="/?preview=1" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-bold text-white">Testar novo DISTEK 1.1.0</a></div><Distek/></>;
 }
