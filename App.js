@@ -1,6 +1,6 @@
 import React,{useEffect,useState,useRef} from "react";
 import * as ScreenOrientation from "expo-screen-orientation";
-import * as NavigationBar from "expo-navigation-bar";
+import {NavigationBar} from "expo-navigation-bar";
 import {View,Text,TextInput,TouchableOpacity,ScrollView,StyleSheet,StatusBar,Platform,PermissionsAndroid,ActivityIndicator,BackHandler} from "react-native";
 import {AudioSession,LiveKitRoom,useRoomContext,useTracks,useParticipants,VideoTrack,isTrackReference,registerGlobals} from "@livekit/react-native";
 import {Track,RoomEvent} from "livekit-client";
@@ -23,34 +23,34 @@ function Call({channel,onLeave,onFullscreenChange}){
  useEffect(()=>{
   if(!full)return;
   onFullscreenChange(true);
-  orientationQueue.current=orientationQueue.current.catch(()=>{}).then(()=>ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE)).catch(()=>{});
-  if(Platform.OS==="android")NavigationBar.setHidden(true);
+  let active=true;
+  const timer=setTimeout(()=>{orientationQueue.current=orientationQueue.current.catch(()=>{}).then(async()=>{if(active&&await ScreenOrientation.supportsOrientationLockAsync(ScreenOrientation.OrientationLock.LANDSCAPE)&&active)await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);}).catch(e=>console.warn("DISTEK orientation",e));},180);
   const back=BackHandler.addEventListener("hardwareBackPress",()=>{setFullSid(null);return true;});
   return ()=>{
+   active=false;
+   clearTimeout(timer);
    back.remove();
    onFullscreenChange(false);
-   if(Platform.OS==="android")NavigationBar.setHidden(false);
    orientationQueue.current=orientationQueue.current.catch(()=>{}).then(()=>ScreenOrientation.unlockAsync()).catch(()=>{});
   };
  },[full,onFullscreenChange]);
  const local=room.localParticipant;
  const share=()=>act(async()=>{if(Platform.OS!=="android")throw Error("Esta versão de compartilhamento foi preparada para Android.");await local.setScreenShareEnabled(!local.isScreenShareEnabled,{audio:false,resolution:{width:1920,height:1080,frameRate:60}});});
  const send=()=>act(async()=>{const text=draft.trim();if(!text)return;await local.publishData(new TextEncoder().encode(text),{reliable:true});setMessages(m=>[...m,{name:local.name||"Você",text}].slice(-100));setDraft("");});
- if(fullTrack)return <View style={styles.fullscreen}>
- <VideoTrack key={fullTrack.publication.trackSid} trackRef={fullTrack} objectFit="contain" style={styles.fullVideo}/>
- <View style={styles.fullControls}>
- <Text numberOfLines={1} style={styles.fullLabel}>{fullTrack.participant.name||"Amigo"} · Ao vivo</Text>
- <TouchableOpacity accessibilityRole="button" accessibilityLabel="Sair da tela cheia" onPress={()=>setFullSid(null)} style={styles.fullExit}><Text style={styles.buttonText}>↙ Sair da tela cheia</Text></TouchableOpacity>
- </View>
- </View>;
- return <ScrollView contentContainerStyle={styles.content}><Text style={styles.title}># {channel.toUpperCase()}</Text><Text style={styles.muted}>{people.length} na sala</Text>{!!error&&<Text style={styles.error}>{error}</Text>}
- {videos.map(t=><View key={t.publication.trackSid} style={styles.panel}><Text style={styles.label}>{t.participant.name} · Ao vivo</Text><VideoTrack trackRef={t} objectFit="contain" style={{width:"100%",aspectRatio:16/9,backgroundColor:"#000"}} /><Button label="⛶ Tela cheia" onPress={()=>setFullSid(t.publication.trackSid)}/></View>)}
+ return <ScrollView scrollEnabled={!full} style={{flex:1}} contentContainerStyle={full?styles.fullscreen:styles.content}>
+ {!full&&<><Text style={styles.title}># {channel.toUpperCase()}</Text><Text style={styles.muted}>{people.length} na sala</Text>{!!error&&<Text style={styles.error}>{error}</Text>}</>}
+ {videos.map(t=>{const selected=full&&t.publication.trackSid===fullSid;return <View key={t.publication.trackSid} style={selected?styles.fullPanel:full?{display:"none"}:styles.panel}>
+ {!selected&&<Text style={styles.label}>{t.participant.name} · Ao vivo</Text>}
+ <VideoTrack trackRef={t} objectFit="contain" style={selected?styles.fullVideo:{width:"100%",aspectRatio:16/9,backgroundColor:"#000"}} />
+ {selected?<View style={styles.fullControls}><Text numberOfLines={1} style={styles.fullLabel}>{t.participant.name||"Amigo"} · Ao vivo</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="Sair da tela cheia" onPress={()=>setFullSid(null)} style={styles.fullExit}><Text style={styles.buttonText}>↙ Sair da tela cheia</Text></TouchableOpacity></View>:<Button label="⛶ Tela cheia" onPress={()=>setFullSid(t.publication.trackSid)}/>}
+ </View>;})}
+ {!full&&<>
  <View style={styles.panel}>{people.map(p=><Text key={p.identity} style={styles.label}>{p.isSpeaking?"●":"○"} {p.name||"Amigo"} {p.isLocal?"(você)":""} {!p.isMicrophoneEnabled?"· Mudo":""}</Text>)}</View>
  <Button label={local.isMicrophoneEnabled?"Silenciar microfone":"Ligar microfone"} disabled={busy} onPress={()=>act(()=>local.setMicrophoneEnabled(!local.isMicrophoneEnabled))}/>
  <Button label={local.isScreenShareEnabled?"Parar transmissão":"Transmitir tela do celular"} disabled={busy} onPress={share}/>
  <Text style={styles.muted}>Autorize a captura na janela do Android. Para parar, volte ao DISTEK ou use o controle do sistema.</Text>
  <Button label="Sair da chamada" danger onPress={onLeave}/>
- <View style={styles.panel}><Text style={styles.title}>Chat</Text>{messages.map((m,i)=><Text key={i} style={styles.label}>{m.name}: {m.text}</Text>)}<TextInput style={styles.input} value={draft} maxLength={1000} onChangeText={setDraft} placeholder="Mensagem" placeholderTextColor="#a3a5b4"/><Button label="Enviar" onPress={send} disabled={busy||!draft.trim()}/></View></ScrollView>;
+ <View style={styles.panel}><Text style={styles.title}>Chat</Text>{messages.map((m,i)=><Text key={i} style={styles.label}>{m.name}: {m.text}</Text>)}<TextInput style={styles.input} value={draft} maxLength={1000} onChangeText={setDraft} placeholder="Mensagem" placeholderTextColor="#a3a5b4"/><Button label="Enviar" onPress={send} disabled={busy||!draft.trim()}/></View></>}</ScrollView>;
 }
 export default function App(){
  const [name,setName]=useState(""),[code,setCode]=useState(""),[channel,setChannel]=useState("geral"),[access,setAccess]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -59,6 +59,6 @@ export default function App(){
  const join=async()=>{if(busy)return;setBusy(true);setError("");try{if(Platform.OS==="android"){const result=await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);if(result!==PermissionsAndroid.RESULTS.GRANTED)throw Error("Autorize o microfone para entrar.");if(Platform.Version>=33)await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);}
  const response=await fetch(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name.trim(),code,room:channel})});const data=await response.json();if(!response.ok||!data.url||!data.token)throw Error(data.error||"Falha ao conectar.");await AudioSession.startAudioSession();setAccess(data);}catch(e){setError(e?.message||"Falha na conexão.");}finally{setBusy(false);}};
  const leave=()=>{setFullscreen(false);setAccess(null);void AudioSession.stopAudioSession();};
- return <View style={[styles.root,fullscreen&&{paddingTop:0,backgroundColor:"#000"}]}><StatusBar barStyle="light-content" hidden={fullscreen}/>{!fullscreen&&<View style={styles.header}><Text style={styles.logo}>DISTEK</Text><Text style={styles.muted}>Sua galera. Sua conexão.</Text></View>}{access?<LiveKitRoom serverUrl={access.url} token={access.token} connect={true} audio={true} video={false} options={options} onDisconnected={leave} onError={e=>{setError(e.message);leave();}}><Call channel={channel} onLeave={leave} onFullscreenChange={setFullscreen}/></LiveKitRoom>:<ScrollView contentContainerStyle={styles.content}><Text style={styles.title}>Entre na call</Text><Text style={styles.muted}>Mesmas salas e código privado do DISTEK web.</Text>{rooms.map(r=><TouchableOpacity key={r} style={[styles.panel,channel===r&&{borderColor:"#9747ff",backgroundColor:"#292047"}]} onPress={()=>setChannel(r)}><Text style={styles.label}>{r.toUpperCase()}</Text></TouchableOpacity>)}<TextInput style={styles.input} placeholder="Apelido" placeholderTextColor="#a3a5b4" value={name} maxLength={40} onChangeText={setName}/><TextInput style={styles.input} placeholder="Código privado" placeholderTextColor="#a3a5b4" value={code} secureTextEntry maxLength={128} onChangeText={setCode}/>{!!error&&<Text style={styles.error}>{error}</Text>}<Button label="Entrar na sala" onPress={join} disabled={busy||!name.trim()||!code}/>{busy&&<ActivityIndicator color="#a675ff"/>}</ScrollView>}</View>;
+ return <View style={[styles.root,fullscreen&&{paddingTop:0,backgroundColor:"#000"}]}><StatusBar barStyle="light-content" hidden={fullscreen}/>{Platform.OS==="android"&&<NavigationBar hidden={fullscreen}/> }{!fullscreen&&<View style={styles.header}><Text style={styles.logo}>DISTEK</Text><Text style={styles.muted}>Sua galera. Sua conexão.</Text></View>}{access?<LiveKitRoom serverUrl={access.url} token={access.token} connect={true} audio={true} video={false} options={options} onDisconnected={leave} onError={e=>{setError(e.message);leave();}}><Call channel={channel} onLeave={leave} onFullscreenChange={setFullscreen}/></LiveKitRoom>:<ScrollView contentContainerStyle={styles.content}><Text style={styles.title}>Entre na call</Text><Text style={styles.muted}>Mesmas salas e código privado do DISTEK web.</Text>{rooms.map(r=><TouchableOpacity key={r} style={[styles.panel,channel===r&&{borderColor:"#9747ff",backgroundColor:"#292047"}]} onPress={()=>setChannel(r)}><Text style={styles.label}>{r.toUpperCase()}</Text></TouchableOpacity>)}<TextInput style={styles.input} placeholder="Apelido" placeholderTextColor="#a3a5b4" value={name} maxLength={40} onChangeText={setName}/><TextInput style={styles.input} placeholder="Código privado" placeholderTextColor="#a3a5b4" value={code} secureTextEntry maxLength={128} onChangeText={setCode}/>{!!error&&<Text style={styles.error}>{error}</Text>}<Button label="Entrar na sala" onPress={join} disabled={busy||!name.trim()||!code}/>{busy&&<ActivityIndicator color="#a675ff"/>}</ScrollView>}</View>;
 }
-const styles=StyleSheet.create({fullscreen:{flex:1,backgroundColor:"#000",justifyContent:"center"},fullVideo:{flex:1,width:"100%",backgroundColor:"#000"},fullControls:{position:"absolute",top:12,left:32,right:32,flexDirection:"row",justifyContent:"space-between",alignItems:"center",gap:12},fullLabel:{color:"#fff",fontWeight:"600",flex:1,backgroundColor:"#0009",padding:8,borderRadius:8},fullExit:{backgroundColor:"#292047ee",padding:12,borderRadius:10},root:{flex:1,backgroundColor:"#10111a",paddingTop:Platform.OS==="android"?(StatusBar.currentHeight||24):48},header:{padding:18,borderBottomWidth:1,borderBottomColor:"#343344"},logo:{fontSize:27,fontWeight:"900",letterSpacing:3,color:"#fff"},content:{padding:18,gap:12,paddingBottom:48},title:{fontSize:21,fontWeight:"700",color:"#fff"},muted:{fontSize:13,color:"#a3a5b4"},label:{fontSize:15,color:"#eee",paddingVertical:4},input:{padding:14,backgroundColor:"#202332",borderRadius:12,color:"#fff",borderWidth:1,borderColor:"#3a3b50"},panel:{padding:14,backgroundColor:"#191c29",borderRadius:12,borderWidth:1,borderColor:"#33354a",gap:8},button:{padding:14,backgroundColor:"#7c36e9",borderRadius:12,alignItems:"center"},buttonText:{color:"white",fontWeight:"700",fontSize:15},error:{color:"#ffb4b4",backgroundColor:"#551a27",padding:10,borderRadius:8}});
+const styles=StyleSheet.create({fullscreen:{flex:1,backgroundColor:"#000",justifyContent:"center"},fullPanel:{flex:1,backgroundColor:"#000",position:"relative"},fullVideo:{flex:1,width:"100%",backgroundColor:"#000"},fullControls:{position:"absolute",top:12,left:32,right:32,flexDirection:"row",justifyContent:"space-between",alignItems:"center",gap:12},fullLabel:{color:"#fff",fontWeight:"600",flex:1,backgroundColor:"#0009",padding:8,borderRadius:8},fullExit:{backgroundColor:"#292047ee",padding:12,borderRadius:10},root:{flex:1,backgroundColor:"#10111a",paddingTop:Platform.OS==="android"?(StatusBar.currentHeight||24):48},header:{padding:18,borderBottomWidth:1,borderBottomColor:"#343344"},logo:{fontSize:27,fontWeight:"900",letterSpacing:3,color:"#fff"},content:{padding:18,gap:12,paddingBottom:48},title:{fontSize:21,fontWeight:"700",color:"#fff"},muted:{fontSize:13,color:"#a3a5b4"},label:{fontSize:15,color:"#eee",paddingVertical:4},input:{padding:14,backgroundColor:"#202332",borderRadius:12,color:"#fff",borderWidth:1,borderColor:"#3a3b50"},panel:{padding:14,backgroundColor:"#191c29",borderRadius:12,borderWidth:1,borderColor:"#33354a",gap:8},button:{padding:14,backgroundColor:"#7c36e9",borderRadius:12,alignItems:"center"},buttonText:{color:"white",fontWeight:"700",fontSize:15},error:{color:"#ffb4b4",backgroundColor:"#551a27",padding:10,borderRadius:8}});
