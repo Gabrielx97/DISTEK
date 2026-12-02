@@ -1,7 +1,7 @@
-name: DISTEK Android 1.0.3 - Fullscreen
+name: DISTEK Android 1.0.4 - Fullscreen
 on:
   push:
-    branches: [distek-mobile-1.0.3]
+    branches: [distek-mobile-1.0.4]
   workflow_dispatch:
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: DISTEK-Android-1.0.3
+          name: DISTEK-Android-1.0.4
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 7
@@ -43,29 +43,29 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/distek"
-          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/distek/DISTEK-1.0.3.apk"
-          gh release download mobile-v1.0.2 -p DISTEK-1.0.2.apk -D "$RUNNER_TEMP/distek"
+          cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/distek/DISTEK-1.0.4.apk"
+          gh release download mobile-v1.0.3 -p DISTEK-1.0.3.apk -D "$RUNNER_TEMP/distek"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          old=$("$signer" verify --print-certs "$RUNNER_TEMP/distek/DISTEK-1.0.2.apk" | grep 'certificate SHA-256 digest:')
-          new=$("$signer" verify --print-certs "$RUNNER_TEMP/distek/DISTEK-1.0.3.apk" | grep 'certificate SHA-256 digest:')
-          notes="Ajuste de dimensões e posicionamento do vídeo em tela cheia, preservando o renderizador. Teste em aparelho real ainda necessário."
+          old=$("$signer" verify --print-certs "$RUNNER_TEMP/distek/DISTEK-1.0.3.apk" | grep 'certificate SHA-256 digest:')
+          new=$("$signer" verify --print-certs "$RUNNER_TEMP/distek/DISTEK-1.0.4.apk" | grep 'certificate SHA-256 digest:')
+          notes="Correção candidata da tela preta: vídeo com dimensões explícitas no fluxo normal do layout. Teste em aparelho real ainda necessário."
           if [[ "$old" == "$new" ]]; then
             notes="$notes Assinatura compatível com a versão anterior."
           else
-            echo "APK signing certificate differs from 1.0.2; stopping publication." >&2
+            echo "APK signing certificate differs from 1.0.3; stopping publication." >&2
             exit 1
           fi
           printf '%s\n' "$notes" > "$RUNNER_TEMP/distek/notes.txt"
           cd "$RUNNER_TEMP/distek"
-          sha256sum DISTEK-1.0.3.apk > DISTEK-1.0.3.apk.sha256
+          sha256sum DISTEK-1.0.4.apk > DISTEK-1.0.4.apk.sha256
       - name: Publish direct Android beta download
         shell: bash
         run: |
           set -euo pipefail
-          tag=mobile-v1.0.3
+          tag=mobile-v1.0.4
           dir="$RUNNER_TEMP/distek"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "$dir/DISTEK-1.0.3.apk" "$dir/DISTEK-1.0.3.apk.sha256" --clobber
+            gh release upload "$tag" "$dir/DISTEK-1.0.4.apk" "$dir/DISTEK-1.0.4.apk.sha256" --clobber
           else
-            gh release create "$tag" "$dir/DISTEK-1.0.3.apk" "$dir/DISTEK-1.0.3.apk.sha256" --target "$GITHUB_SHA" --title "DISTEK Mobile 1.0.3 (Android beta)" --notes-file "$dir/notes.txt" --prerelease
+            gh release create "$tag" "$dir/DISTEK-1.0.4.apk" "$dir/DISTEK-1.0.4.apk.sha256" --target "$GITHUB_SHA" --title "DISTEK Mobile 1.0.4 (Android beta)" --notes-file "$dir/notes.txt" --prerelease
           fi
