@@ -1,0 +1,55 @@
+name: Publish DISTEK private invitation Android APK
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-private-android.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: distek-private-android-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Retrieve verified private-call candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/46806963385 --jq '.conclusion')" = success
+          test "$(gh api repos/$GH_REPO/actions/runs/46806963385 --jq '.head_sha')" = 03f78e3cf7bcd9277811f1afad858c3587e16d19
+          gh run download 46806963385 --name DISTEK-Android-1.1.0 --dir "$RUNNER_TEMP/distek"
+          mapfile -t apks < <(find "$RUNNER_TEMP/distek" -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          mv "${apks[0]}" "$RUNNER_TEMP/distek/DISTEK-1.1.0.apk"
+          gh release download mobile-v1.0.4 -p DISTEK-1.0.4.apk -D "$RUNNER_TEMP/distek"
+      - name: Verify APK and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/distek"
+          unzip -tq DISTEK-1.1.0.apk
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$signer"
+          old=$("$signer" verify --print-certs DISTEK-1.0.4.apk | grep 'certificate SHA-256 digest:')
+          new=$("$signer" verify --print-certs DISTEK-1.1.0.apk | grep 'certificate SHA-256 digest:')
+          test "$old" = "$new"
+          sha256sum DISTEK-1.1.0.apk > DISTEK-1.1.0.apk.sha256
+      - name: Publish beta release
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/distek"
+          tag=mobile-v1.1.0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$dir/DISTEK-1.1.0.apk" "$dir/DISTEK-1.1.0.apk.sha256" --clobber
+          else
+            gh release create "$tag" "$dir/DISTEK-1.1.0.apk" "$dir/DISTEK-1.1.0.apk.sha256" --target 03f78e3cf7bcd9277811f1afad858c3587e16d19 --title "DISTEK Mobile 1.1.0 (Android beta)" --notes "Calls privadas e abertura de convites no app. Assinatura compatível com 1.0.4. Testes em aparelho real ainda necessários." --prerelease
+          fi
+          gh release view "$tag" --json assets,url
