@@ -26,22 +26,16 @@ export default function PrivateCalls(){
 
  const [device,setDevice]=useState<"desktop"|"android"|"ios">("desktop");
  const [webMode,setWebMode]=useState(false);
- const [apkReady,setApkReady]=useState(false);
+ const [deviceReady,setDeviceReady]=useState(false);
  useEffect(()=>{
   const ua=navigator.userAgent;
   if(/Android/i.test(ua))setDevice("android");
   else if(/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))setDevice("ios");
+  setDeviceReady(true);
  },[]);
- useEffect(()=>{
-  if(device!=="android"||!invite)return;
-  let active=true;
-  fetch("https://api.github.com/repos/Gabrielx97/DISTEK/releases/tags/mobile-v1.1.0",{cache:"no-store",referrerPolicy:"no-referrer"})
-   .then(r=>r.ok?r.json():null).then(r=>{if(active)setApkReady(!!r&&!r.draft&&Array.isArray(r.assets)&&r.assets.some((a:{name:string;state:string;browser_download_url:string})=>a.name==="DISTEK-1.1.0.apk"&&a.state==="uploaded"&&a.browser_download_url==="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.1.0/DISTEK-1.1.0.apk"));}).catch(()=>{});
-  return()=>{active=false;};
- },[device,invite]);
   const current=useRef<Room|null>(null);
  useEffect(()=>()=>{void current.current?.disconnect();},[]);
- useEffect(()=>{setInvite(new URLSearchParams(window.location.hash.slice(1)).get("invite")||"");},[]);
+ useEffect(()=>{const read=()=>setInvite(new URLSearchParams(window.location.hash.slice(1)).get("invite")||new URLSearchParams(window.location.search).get("invite")||"");read();window.addEventListener("hashchange",read);return()=>window.removeEventListener("hashchange",read);},[]);
  const people=room?[room.localParticipant,...room.remoteParticipants.values()]:[];
  const action=async(fn:()=>Promise<unknown>)=>{try{setError("");await fn();refresh(x=>x+1);}catch(e){setError(e instanceof Error?e.message:String(e));}};
  const leave=async()=>{const r=current.current;current.current=null;setRoom(null);if(r)await r.disconnect();};
@@ -60,22 +54,23 @@ export default function PrivateCalls(){
  const send=async()=>{const text=draft.trim();if(!room||!text)return;await action(async()=>{await room.localParticipant.publishData(new TextEncoder().encode(text),{reliable:true});setMessages(m=>[...m,{name,text}]);setDraft("");});};
  const mic=room?.localParticipant.isMicrophoneEnabled,sharing=room?.localParticipant.isScreenShareEnabled;
  const screens=people.flatMap(p=>Array.from(p.trackPublications.values()).filter(t=>t.source===Track.Source.ScreenShare&&t.track).map(t=>({p,t})));
- if(invite&&device!=="desktop"&&!webMode&&!room){
+ if(!deviceReady)return <div className="min-h-dvh bg-[#141416] flex items-center justify-center text-white">DISTEK · Carregando...</div>;
+ if(device!=="desktop"&&!room&&(!webMode||device==="android")){
   const valid=/^[a-f0-9]{64}$/.test(invite);
-  return <div className="flex min-h-[90vh] items-center justify-center bg-[#141416] p-5 text-[#f2f3f5]"><div className="w-full max-w-sm space-y-4 rounded-3xl border border-white/10 bg-[#222226] p-6 text-center">
-   <img src="/distek-wolf.webp" alt="DISTEK" width={64} height={64} className="mx-auto h-16 w-16 rounded-full object-contain bg-black"/>
-   <h1 className="text-3xl font-black tracking-widest">DISTEK</h1>
-   <h2 className="text-xl font-bold">Você recebeu um convite privado</h2>
-   {!valid?<p role="alert" className="text-red-300">Convite inválido. Solicite outro ao administrador.</p>:device==="android"?<>
-    <p className="text-sm text-[#c4c4cb]">Instale o DISTEK 1.1.0 para entrar na call e compartilhar a tela.</p>
-    {apkReady?<a href="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.1.0/DISTEK-1.1.0.apk" className="block w-full rounded-xl bg-violet-600 hover:bg-violet-500 p-4 font-bold text-white">Baixar DISTEK para Android</a>:<p role="status" className="text-sm text-[#c4c4cb]">Download ainda não confirmado. Você pode entrar pelo navegador ou atualizar esta página.</p>}
-    <a href={"distek://join?invite="+invite} className="block w-full rounded-xl border border-violet-400/40 p-3 font-bold text-violet-200">Já instalei · Abrir convite no app</a>
-    <p className="text-xs text-[#a8a8b0]">Após instalar, volte a este convite e toque em Abrir convite no app. Se o WhatsApp bloquear, abra este link no Chrome.</p>
-    <button type="button" className="text-sm text-violet-300 underline" onClick={()=>void action(()=>navigator.clipboard.writeText(window.location.origin+window.location.pathname+"#invite="+invite))}>Copiar convite para colar no aplicativo</button>
-   </>:<p className="text-sm text-[#c4c4cb]">O aplicativo para iPhone ainda não está disponível. Entre pelo navegador para conversar e assistir.</p>}
+  return <div className="flex min-h-dvh items-center justify-center bg-[#141416] p-5 text-[#f2f3f5]"><div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-[#222226] p-6 text-center">
+   <img src="/distek-wolf.webp" alt="DISTEK" width={80} height={80} className="mx-auto h-20 w-20 rounded-full object-contain bg-black"/>
+   <h1 className="text-2xl font-black tracking-widest">DISTEK</h1>
+   <h2 className="text-xl font-bold">{valid?"Você recebeu um convite privado":"DISTEK no celular"}</h2>
+   {device==="android"?<>
+    <p className="text-sm text-[#c4c4cb]">Baixe o aplicativo Android para conversar, assistir e transmitir sua tela.</p>
+    <a href="https://github.com/Gabrielx97/DISTEK/releases/download/mobile-v1.1.0/DISTEK-1.1.0.apk" referrerPolicy="no-referrer" className="block w-full rounded-lg bg-violet-600 p-4 font-bold text-white hover:bg-violet-500">Baixar DISTEK 1.1.0</a>
+    {valid&&<><a href={"distek://join?invite="+invite} className="block w-full rounded-lg border border-violet-400/40 p-3 font-bold text-violet-200">Já tenho o app · Entrar na call</a>
+    <p className="text-xs text-[#a8a8b0]">Depois de instalar, volte a este link e toque em Entrar na call. Se o WhatsApp bloquear a abertura do app, abra o convite no Chrome.</p>
+    <button type="button" className="text-sm text-violet-300 underline" onClick={()=>void action(()=>navigator.clipboard.writeText(window.location.origin+window.location.pathname+"#invite="+invite))}>Copiar convite para colar no aplicativo</button></>}
+   </>:<><p className="text-sm text-[#c4c4cb]">O aplicativo para iPhone ainda não está disponível. Use o navegador com um convite válido.</p>{valid&&<button type="button" onClick={()=>setWebMode(true)} className="w-full rounded-lg bg-violet-600 p-3 font-bold text-white">Entrar pelo navegador</button>}</>}
+   {!valid&&<p role="status" className="text-sm text-[#a8a8b0]">Para entrar em uma call, solicite o link de convite individual ao administrador.</p>}
    {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
-   {valid&&<button type="button" onClick={()=>setWebMode(true)} className="w-full rounded-xl border border-white/20 p-3 text-sm font-semibold">Entrar pelo navegador</button>}
-   <p className="text-xs text-[#a8a8b0]">Seu convite é individual. Não compartilhe com outras pessoas.</p>
+   {valid&&<p className="text-xs text-[#a8a8b0]">Seu convite é individual. Não compartilhe com outras pessoas.</p>}
   </div></div>;
  }
  return <div data-revision={rev} className="min-h-dvh bg-[#1a1a1e] text-[#f2f3f5] text-sm">
