@@ -31,8 +31,8 @@ export default function PrivateCalls(){
   const ua=navigator.userAgent;
   const hints=(navigator as Navigator & {userAgentData?:{platform?:string;mobile?:boolean}}).userAgentData;
   const touchOnly=navigator.maxTouchPoints>0&&window.matchMedia("(pointer: coarse)").matches&&window.matchMedia("(hover: none)").matches;
-  if(/Android/i.test(ua)||/Android/i.test(hints?.platform||"")||(touchOnly&&/Linux/i.test(navigator.platform)&&! /CrOS/i.test(ua)&&Math.min(window.screen.width,window.screen.height)<=800))setDevice("android");
-  else if(/iPhone|iPad|iPod/i.test(ua)||/iOS/i.test(hints?.platform||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))setDevice("ios");
+  if(/iPhone|iPad|iPod/i.test(ua)||/iOS/i.test(hints?.platform||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1))setDevice("ios");
+  else if(/Android/i.test(ua)||/Android/i.test(hints?.platform||"")||hints?.mobile===true||(navigator.maxTouchPoints>0&&(touchOnly||Math.min(window.screen.width,window.screen.height)<=800)&&! /CrOS/i.test(ua)))setDevice("android");
   setDeviceReady(true);
  },[]);
   const current=useRef<Room|null>(null);
@@ -42,7 +42,7 @@ export default function PrivateCalls(){
  const action=async(fn:()=>Promise<unknown>)=>{try{setError("");await fn();refresh(x=>x+1);}catch(e){setError(e instanceof Error?e.message:String(e));}};
  const leave=async()=>{const r=current.current;current.current=null;setRoom(null);if(r)await r.disconnect();};
  const connect=async()=>{
- if(busy)return;setBusy(true);setError("");setMessages([]);let r:Room|null=null;
+ if(!deviceReady||device==="android"||busy)return;setBusy(true);setError("");setMessages([]);let r:Room|null=null;
  try{await leave();const access=await privateDistek({data:invite?{action:"join",name,invite}:{action:"create",name,code,roomName:channel}}); const {url,token}=access;if(!url||!token)throw new Error("Acesso indisponível"); setRoomId(access.id||"");setOwner(access.owner||"");setCode("");setLink("");
  r=new Room({adaptiveStream:false,dynacast:true,publishDefaults:{screenShareEncoding:{maxBitrate:8_000_000,maxFramerate:60},videoCodec:"h264",simulcast:false}});const instance=r;current.current=r;
  const update=()=>refresh(x=>x+1);
@@ -57,7 +57,7 @@ export default function PrivateCalls(){
  const mic=room?.localParticipant.isMicrophoneEnabled,sharing=room?.localParticipant.isScreenShareEnabled;
  const screens=people.flatMap(p=>Array.from(p.trackPublications.values()).filter(t=>t.source===Track.Source.ScreenShare&&t.track).map(t=>({p,t})));
  if(!deviceReady)return <div className="min-h-dvh bg-[#141416] flex items-center justify-center text-white">DISTEK · Carregando...</div>;
- if(device!=="desktop"&&!room&&(!webMode||device==="android")){
+ if(device==="android"||(device==="ios"&&!room&&!webMode)){
   const valid=/^[a-f0-9]{64}$/.test(invite);
   return <div className="flex min-h-dvh items-center justify-center bg-[#141416] p-5 text-[#f2f3f5]"><div className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-[#222226] p-6 text-center">
    <img src="/distek-wolf.webp" alt="DISTEK" width={80} height={80} className="mx-auto h-20 w-20 rounded-full object-contain bg-black"/>
